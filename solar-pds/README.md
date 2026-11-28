@@ -9,6 +9,11 @@ Open [`plan.html`](plan.html) in a browser for the same plan as a page, with a
 battery simulator: pick a board, panel, battery, season and weather, and see
 how often the box would nap over four simulated weeks.
 
+Sunchoke's bigger, louder sibling is
+[the woke gay data center](woke-gay-data-center.md), a brainstorm for a rainbow
+home or community server with a small app store. It uses the same power states
+and front door, and sunchoke is its first app.
+
 ## the short answer
 
 A solar PDS works. Making it nap cleanly is the real project.

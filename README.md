@@ -27,7 +27,7 @@ this repo is atpota.to itself, and poe, the potato who lives there.
 | [`garden/`](garden/) | The garden's index, a third droplet service that follows the garden records (and Poe's pet counts) on Jetstream, keeps them in Supabase, settles what each mystery seed grows into from the network weather, and adds up the leaderboards |
 | [`droplet/`](droplet/) | How those three run on the droplet. Merging to `main` deploys them through GitHub Actions |
 | [`agent-spec/`](agent-spec/) | The planning documents Poe was built from. Historical: where they disagree with `bot/`, `bot/` wins |
-| [`solar-pds/`](solar-pds/) | Planning for sunchoke, our own lightweight single-user PDS running on sunlight in a small box. A feasibility study and a battery simulator; nothing built yet |
+| [`solar-pds/`](solar-pds/) | Planning for sunchoke, our own lightweight single-user PDS running on sunlight in a small box. A feasibility study and a battery simulator, plus a brainstorm for its sibling, the woke gay data center; nothing built yet |
 | [`branding/`](branding/) | Avatars, the mascot, the OG image and the brand proposal |
 
 ## how it fits together
