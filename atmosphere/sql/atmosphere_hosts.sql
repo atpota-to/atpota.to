@@ -266,20 +266,28 @@ as $$
     where h.t >= date_trunc(bucket, since, 'UTC')
     order by date_trunc(bucket, h.t, 'UTC'), h.t desc
   ),
-  hd as (
-    select d.* from public.atmosphere_host_day d
+  -- the independent hosts' days, knots out. Not materialized: each read below then goes
+  -- through atmosphere_host_day's indexes for the days or the host it wants
+  hd as not materialized (
+    select d.day, d.hostname, d.accounts from public.atmosphere_host_day d
     where not d.bluesky and not exists (select 1 from knot k where k.hostname = d.hostname)
   ),
   first_day as (select min(day) as day from public.atmosphere_host_day),
   last_day as (select max(day) as day from public.atmosphere_host_day),
   now_hosts as (
-    select d.hostname, d.accounts from hd d, last_day l
-    where d.day = l.day
+    select d.hostname, d.accounts from hd d
+    where d.day = (select day from last_day)
   ),
+  -- when each of today's hosts was first seen, and with how many accounts: its first row by
+  -- (hostname, day), one index probe a host
   seen as (
-    select distinct on (d.hostname) d.hostname, d.day as first, d.accounts as first_accounts
-    from hd d
-    order by d.hostname, d.day
+    select n.hostname, f.day as first, f.accounts as first_accounts
+    from now_hosts n
+    cross join lateral (
+      select d.day, d.accounts from public.atmosphere_host_day d
+      where d.hostname = n.hostname and not d.bluesky
+      order by d.day limit 1
+    ) f
   ),
   -- the days the scripted rules look at: the range, and at least the last 30
   window_arrival as (
@@ -315,14 +323,15 @@ as $$
     where s.first >= (since at time zone 'UTC')::date and s.first > f.day
       and (s.first_accounts <= 25 or n.accounts <= 2 * coalesce(r.everything, 0))
   ),
-  base as (
-    select distinct on (d.hostname) d.hostname, d.accounts from hd d
-    where d.day >= (since at time zone 'UTC')::date
-    order by d.hostname, d.day
-  ),
+  -- prev: the relay's count on the host's first day in the range, the same way
   grew as (
     select n.hostname, n.accounts, coalesce(b.accounts, 0) as prev, r.people
-    from arrived r join now_hosts n using (hostname) left join base b using (hostname)
+    from arrived r join now_hosts n using (hostname)
+    left join lateral (
+      select d.accounts from public.atmosphere_host_day d
+      where d.hostname = n.hostname and not d.bluesky and d.day >= (since at time zone 'UTC')::date
+      order by d.day limit 1
+    ) b on true
     where r.people > 0
   ),
   days as (
@@ -340,21 +349,35 @@ as $$
     where h.t >= (least(since, now() - interval '6 days') at time zone 'UTC')::date - 1
     order by (h.t at time zone 'UTC')::date, h.t desc
   ),
+  -- independent hosts active on a day and not the day before (joined), and the other way
+  -- round (gone), each counted in one pass over the range's days rather than a day at a
+  -- time: a day at a time read every host's every day twice for each day of the range, and
+  -- a year of days ran past the anon role's 3 second statement timeout (2026-11-30)
+  joined as (
+    select x.day, count(*) as hosts
+    from hd x
+    where x.day >= (select min(day) from days)
+      and not exists (select 1 from public.atmosphere_host_day y
+        where y.day = x.day - 1 and y.hostname = x.hostname and y.day >= (select min(day) from days) - 1)
+    group by x.day
+  ),
+  gone as (
+    select x.day + 1 as day, count(*) as hosts
+    from hd x
+    where x.day >= (select min(day) from days) - 1
+      and not exists (select 1 from public.atmosphere_host_day y
+        where y.day = x.day + 1 and y.hostname = x.hostname and y.day >= (select min(day) from days))
+    group by x.day
+  ),
   daily as (
     select d.day, c.active, c.active - p.active as change, coalesce(c.estimated, false) as estimated,
-      case when d.day > (select day from first_day) then (
-        select count(*) from hd x
-        where x.day = d.day
-          and not exists (select 1 from public.atmosphere_host_day y where y.day = d.day - 1 and y.hostname = x.hostname)
-      ) end as joined,
-      case when d.day > (select day from first_day) then (
-        select count(*) from hd x
-        where x.day = d.day - 1
-          and not exists (select 1 from public.atmosphere_host_day y where y.day = d.day and y.hostname = x.hostname)
-      ) end as left_
+      case when d.day > (select day from first_day) then coalesce(j.hosts, 0) end as joined,
+      case when d.day > (select day from first_day) then coalesce(g.hosts, 0) end as left_
     from days d
     left join census_day c on c.day = d.day
     left join census_day p on p.day = d.day - 1
+    left join joined j on j.day = d.day
+    left join gone g on g.day = d.day
   ),
   -- the latest day of host activity, a finished one if there is one (yesterday, usually)
   active_last as (

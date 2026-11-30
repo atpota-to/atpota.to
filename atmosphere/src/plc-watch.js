@@ -16,6 +16,13 @@
 // read once (/log/audit). About 250,000 operations a day is about 250 pages, so each
 // poll reads a few dozen.
 //
+// Some days are far bigger: on 2026-11-30 the directory logged updates for accounts on
+// Bluesky's hosts at well over a million a day. Each identity seen is remembered for the
+// day, so a move later that day is a move, and as records they outgrew the station's heap
+// (it restarted every ten minutes). So the history is kept compact (backfill-hosts.js
+// PlcHistory `compact`): an identity that has only been updated on Bluesky's hosts is a
+// number in a typed array, and comes back as a record when it does something else.
+//
 // A move back to Bluesky's hosts names a Bluesky host, like the thousand or so handle changes
 // there a day, so the operation alone can't tell them apart. `livedOn` can: the station's
 // directory of who lives on which independent host (host-activity.js hostOf). An account it has
@@ -47,7 +54,7 @@ export function createPlcWatch({ census, upsert, log, fetchImpl = (u, i) => fetc
 
   const begin = (d) => {
     day = d;
-    history = new PlcHistory({ from: d, days: 1, relayHosts: history?.relayHosts ?? new Set(), livedOn });
+    history = new PlcHistory({ from: d, days: 1, relayHosts: history?.relayHosts ?? new Set(), livedOn, compact: true });
     audited = new Set();
   };
 
@@ -116,7 +123,9 @@ export function createPlcWatch({ census, upsert, log, fetchImpl = (u, i) => fetc
       const audits = await audit(maxAudits);
       await write();
       const { destinations, bulk_hosts, arrivals, moves, ...counted } = history.signalsOf(0);
-      log?.info('plc counted', { day, pages, audits, up: after, ...counted, destinations: Object.keys(destinations).length, bulk_hosts: Object.keys(bulk_hosts).join(' '), arrivals: Object.keys(arrivals).length, left: Object.keys(moves).length });
+      // remembered: identities kept as records, and as keys; forgotten: the ones past what the keys hold
+      const kept = { remembered: history.dids.size, quiet: history.quiet?.size ?? 0, forgotten: history.forgotten };
+      log?.info('plc counted', { day, pages, audits, up: after, ...counted, ...kept, destinations: Object.keys(destinations).length, bulk_hosts: Object.keys(bulk_hosts).join(' '), arrivals: Object.keys(arrivals).length, left: Object.keys(moves).length });
     } catch (err) {
       log?.warn('could not count plc', { err: err?.message ?? String(err) });
     } finally {

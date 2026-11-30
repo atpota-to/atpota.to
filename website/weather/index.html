@@ -287,7 +287,9 @@
                     <div><dt>new records</dt><dd data-r-event="creates">&ndash;</dd><dd class="weather-change" data-s-change="creates"></dd></div>
                     <div><dt>edits</dt><dd data-r-event="updates">&ndash;</dd><dd class="weather-change" data-s-change="updates"></dd></div>
                     <div><dt>deletions</dt><dd data-r-event="deletes">&ndash;</dd><dd class="weather-change" data-s-change="deletes"></dd></div>
-                    <div><dt>handle changes</dt><dd data-r-event="identity">&ndash;</dd><dd class="weather-change" data-s-change="identity"></dd></div>
+                    <!-- #identity events: "there may have been a change" to a handle or a DID document, sent
+                         again when nothing changed (atproto.com/specs/sync), so not a count of handle changes -->
+                    <div><dt>identity updates</dt><dd data-r-event="identity">&ndash;</dd><dd class="weather-change" data-s-change="identity"></dd></div>
                     <div><dt>account changes</dt><dd data-r-event="account">&ndash;</dd><dd class="weather-change" data-s-change="account"></dd></div>
                 </dl>
                 <p class="weather-tile__note" data-s-note></p>

@@ -34,7 +34,7 @@
  */
 
 import { CROSS_ORIGIN, diversityOf } from './atmosphere.js';
-import { collectionsOf, counts, DOMAIN_RE, isCount, isRecord, iso, json, methodNotAllowed, num, supabase, type Env, type Fetch, type Supabase } from './supabase-public.js';
+import { collectionsOf, counts, DOMAIN_RE, isCount, isRecord, isReservedDomain, iso, json, methodNotAllowed, num, supabase, type Env, type Fetch, type Supabase } from './supabase-public.js';
 import { countSketch, fromBytea, mergeSketch, type Registers } from './hll.js';
 import { getAll } from './weather-accounts.js';
 
@@ -205,6 +205,8 @@ export function toNewApps(body: unknown, now: number): NewApps | null {
     ? []
     : body.apps.flatMap((a): NewApp[] => {
         if (!isRecord(a) || typeof a.domain !== 'string' || !DOMAIN_RE.test(a.domain)) return [];
+        // a name nobody can own is somebody's test, not an arrival
+        if (isReservedDomain(a.domain)) return [];
         const firstSeen = iso(a.firstSeen);
         const c = counts(a, ['creates'] as const);
         // Heard before the station had warmed up means "new to the station", not new.

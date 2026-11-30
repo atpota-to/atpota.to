@@ -48,6 +48,20 @@ export function supabase(env: Env, fetchImpl: Fetch): Supabase {
 export const DOMAIN_RE = /^[a-z0-9-]{1,63}\.[a-z0-9-]{1,63}$/;
 export const NSID_RE = /^[a-z][a-z0-9-]{0,62}(?:\.[a-z0-9][a-z0-9-]{0,62}){1,}\.[a-z][a-z0-9]{0,62}$/i;
 
+const RESERVED_TLDS = new Set(['test', 'example', 'invalid', 'localhost', 'local', 'internal']);
+const RESERVED_DOMAINS = new Set(['example.com', 'example.net', 'example.org']);
+/**
+ * A domain nobody can own: under a reserved top-level name (.test, .example, .invalid and
+ * .localhost, RFC 2606 and 6761; .local and .internal, for private networks), or one of
+ * example.com, .net and .org. A record filed under one is somebody trying something out
+ * (the docs' own examples are com.example.*), not an app that's blown in: example.invalid
+ * was "new in the atmosphere" on 2026-11-30.
+ */
+export function isReservedDomain(domain: string): boolean {
+  const d = domain.toLowerCase();
+  return RESERVED_DOMAINS.has(d) || RESERVED_TLDS.has(d.slice(d.lastIndexOf('.') + 1));
+}
+
 /** A count from PostgREST: sums of numeric arrive as numbers or strings. NaN if it isn't one. */
 export function num(x: unknown): number {
   return typeof x === 'number' ? x : typeof x === 'string' && x.trim() !== '' ? Number(x) : NaN;
