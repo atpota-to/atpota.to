@@ -3,8 +3,14 @@
  * the next FORECAST_HOURS hours, from the weather station's hours in Supabase (the
  * atmosphere_hour view, read like /api/weather-history reads it).
  *
- *   GET /api/weather-forecast  ->  { madeAt, basis, now, hours, sun, skill? }
- *                                  or { madeAt, basis, learning: true } until it has enough
+ *   GET /api/weather-forecast  ->  { madeAt, model, basis, now, hours, sun, skill?, accuracy? }
+ *                                  or { madeAt, model, basis, learning: true } until it has enough
+ *
+ * It goes by each hour's steady count, not every record: no minute counts for more than 3
+ * times its hour's median minute (atmosphere/sql/atmosphere_steady.sql). One app's bulk
+ * import (podping.at once wrote 3.6 million records in a minute) is in the counts, but it
+ * isn't weather, and a forecast that learned from it would expect it back. An hour without
+ * a steady count (the view from before that migration) goes by every record instead.
  *
  * It's a forecast, not "what's usual": usual is where it starts, and the last few hours say
  * how far today is running from usual and for how long that tends to hold.
@@ -24,9 +30,21 @@
  *             and 90th percentile runs are the likely range, and the share of runs past a
  *             condition's line (CONDITIONS) its chance: a 30% chance of a storm.
  *
- * And it says how well it's been doing (skill): every hour of the last SKILL_HOURS that
- * the station heard, forecast SKILL_LEAD hours ahead from only what came before, against
- * what the station then heard; and the same for usual on its own, to show it does better.
+ * And it says how well it's been doing, two ways:
+ *
+ *   skill     every hour of the last SKILL_HOURS that the station heard, forecast again
+ *             SKILL_LEADS hours ahead from only what came before, against what the station
+ *             then heard; and three simpler forecasts on the same hours, to show it does
+ *             better: usual on its own, the latest hour carried forward ("persistence"), and
+ *             the same hour a week before. Its top level is the next hour (SKILL_LEAD), as
+ *             the page shows it; `leads` has each lead.
+ *   accuracy  what it actually said: once an hour the weather station records the forecast
+ *             (atmosphere/src/forecast-ledger.js, into atmosphere_forecast), and
+ *             atmosphere_forecast_skill scores this MODEL_VERSION's forecasts for the last
+ *             ACCURACY_DAYS by lead: the median miss, how often the hour landed in the likely
+ *             range (about 80% when the range is right), and Brier scores for the chances of
+ *             a storm and of gusts (atmosphere/sql/atmosphere_forecast.sql). Left out until a
+ *             lead has MIN_SCORED hours, or when the ledger can't be read.
  *
  * The network's sunrise and sunset (sun) come from the same usual day: when it climbs
  * past halfway between its quietest and busiest hours ("wakes"), and when it falls back
@@ -36,9 +54,15 @@
  */
 
 import { conditionFor, type Condition } from './atmosphere.js';
-import { counts, iso, isRecord, json, methodNotAllowed, supabase, type Env, type Fetch } from './supabase-public.js';
+import { counts, isCount, iso, isRecord, json, methodNotAllowed, num, supabase, type Env, type Fetch, type Supabase } from './supabase-public.js';
 
 export const CACHE = 'public, max-age=0, s-maxage=300, stale-while-revalidate=900';
+/**
+ * Which forecast this is, recorded with each one in the ledger so each version is scored on
+ * its own. Change it when the model changes how it forecasts. "steady-1" is the first to go
+ * by steady counts; before it went by every record, and nothing was recorded.
+ */
+export const MODEL_VERSION = 'steady-1';
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 /** How far back it reads: four weeks, for the weekday nudges. */
@@ -55,7 +79,14 @@ const MIN_DAYS = 2;
 /** Without this many hour-to-hour pairs it can't say how long a difference lasts. */
 const MIN_PAIRS = 12;
 export const SKILL_HOURS = 72;
+/** The lead the page shows (skill's top level), and every lead it checks itself at. */
 export const SKILL_LEAD = 1;
+export const SKILL_LEADS = [1, 3, 6, 12] as const;
+/** A lead says how it's done once it has this many hours checked or scored. */
+export const MIN_SCORED = 12;
+/** The ledger's forecasts are scored over this many days. */
+export const ACCURACY_DAYS = 14;
+const WEEK = 7 * DAY;
 /** The rates at which gusty and stormy start (server/atmosphere.ts CONDITIONS). */
 const GUSTY = 500;
 const STORMY = 600;
@@ -68,7 +99,12 @@ export interface Obs {
   seconds: number;
 }
 
-/** atmosphere_hour rows as hours heard well enough, oldest first. The hour going on at `at` needs less. */
+/**
+ * atmosphere_hour rows as hours heard well enough, oldest first, by their steady counts. The
+ * hour going on at `at` needs less. A row without a steady count (the view before
+ * atmosphere_steady.sql, or a null) goes by every record, as the forecast did before; a
+ * steady count of 0 (most of the hour's minutes heard nothing) is an hour not heard.
+ */
 export function toObs(rows: unknown, at: number): Obs[] {
   if (!Array.isArray(rows)) return [];
   const current = Math.floor(at / HOUR) * HOUR;
@@ -76,10 +112,12 @@ export function toObs(rows: unknown, at: number): Obs[] {
     .flatMap((r): Obs[] => {
       const t = isRecord(r) ? iso(r.hour) : null;
       const c = counts(r, ['seconds_covered', 'creates'] as const);
-      if (!t || !c || c.creates <= 0) return [];
+      if (!t || !c || !isRecord(r)) return [];
+      const records = isCount(r.steady) ? num(r.steady) : c.creates;
+      if (records <= 0) return [];
       const ms = Date.parse(t);
       if (c.seconds_covered < (ms === current ? MIN_NOW_SECONDS : MIN_SECONDS)) return [];
-      return [{ t: ms, v: Math.log(c.creates / c.seconds_covered), seconds: c.seconds_covered }];
+      return [{ t: ms, v: Math.log(records / c.seconds_covered), seconds: c.seconds_covered }];
     })
     .sort((a, b) => a.t - b.t);
 }
@@ -252,39 +290,118 @@ export function forecast(m: Model, n = FORECAST_HOURS, sims = SIMULATIONS): Fore
   return out;
 }
 
-export interface Skill {
-  /** How far ahead the forecasts it checked were made. */
+export interface LeadSkill {
+  /** How far ahead the forecasts it checked were made: hours after the latest hour they'd heard. */
   lead: number;
   /** How many it checked. */
   hours: number;
-  /** The median miss, as a fraction of what happened: the forecast's, and usual's on its own. */
+  /** The median miss, as a fraction of what happened: the forecast's, and on the same hours usual's on its own, */
   error: number;
   usualError: number;
+  /** the latest hour heard carried forward (persistence), */
+  persistenceError: number;
+  /** and the same hour a week before, over the lastWeekHours of them the station heard. */
+  lastWeekError?: number;
+  lastWeekHours?: number;
+}
+
+export interface Skill extends LeadSkill {
+  /** Each lead in SKILL_LEADS that had enough hours to check; the top level is SKILL_LEAD's. */
+  leads: LeadSkill[];
 }
 
 /**
- * How it's been doing: each hour of the last SKILL_HOURS before `at` that the station
- * heard, forecast SKILL_LEAD hours ahead from what came before, against what it heard.
+ * How it's been doing: each hour of the last SKILL_HOURS before `at` that the station heard,
+ * forecast `lead` hours ahead from only what came before (the model fitted as it would have
+ * been, from an hour the station heard whole), against what it heard. The simpler forecasts
+ * go on the same hours. One fit per hour it starts from, shared by every lead: about 84 fits
+ * for SKILL_LEADS. null until SKILL_LEAD has MIN_SCORED hours.
  */
-export function skillOf(all: Obs[], at: number): Skill | null {
+export function skillOf(all: Obs[], at: number, leads: readonly number[] = SKILL_LEADS): Skill | null {
   const byT = new Map(all.filter((o) => o.seconds >= MIN_SECONDS).map((o) => [o.t, o.v]));
-  const misses: number[] = [];
-  const usualMisses: number[] = [];
-  for (const o of all) {
-    if (o.t < at - SKILL_HOURS * HOUR || o.seconds < MIN_SECONDS) continue;
-    const target = o.t + SKILL_LEAD * HOUR;
-    const actual = byT.get(target);
-    if (actual === undefined) continue;
-    const m = fit(all, o.t + HOUR);
-    const c = m && center(m, SKILL_LEAD);
-    const u = m?.usual(target);
-    if (c === null || c === undefined || u === null || u === undefined) continue;
-    misses.push(Math.abs(Math.exp(c - actual) - 1));
-    usualMisses.push(Math.abs(Math.exp(u - actual) - 1));
-  }
-  if (misses.length < 12) return null;
+  const fits = new Map<number, Model | null>();
+  const fitFrom = (origin: number): Model | null => {
+    if (!fits.has(origin)) fits.set(origin, fit(all, origin + HOUR));
+    return fits.get(origin)!;
+  };
+  const miss = (forecast: number, actual: number) => Math.abs(Math.exp(forecast - actual) - 1);
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
-  return { lead: SKILL_LEAD, hours: misses.length, error: r3(median(misses)), usualError: r3(median(usualMisses)) };
+  const out: LeadSkill[] = [];
+  for (const lead of leads) {
+    const model: number[] = [];
+    const usual: number[] = [];
+    const persistence: number[] = [];
+    const lastWeek: number[] = [];
+    for (const [target, actual] of byT) {
+      if (target < at - SKILL_HOURS * HOUR) continue;
+      const origin = target - lead * HOUR;
+      const latest = byT.get(origin);
+      if (latest === undefined) continue;
+      const m = fitFrom(origin);
+      const c = m && center(m, lead);
+      const u = m?.usual(target);
+      if (c === null || c === undefined || u === null || u === undefined) continue;
+      model.push(miss(c, actual));
+      usual.push(miss(u, actual));
+      persistence.push(miss(latest, actual));
+      const week = byT.get(target - WEEK);
+      if (week !== undefined) lastWeek.push(miss(week, actual));
+    }
+    if (model.length < MIN_SCORED) continue;
+    out.push({
+      lead,
+      hours: model.length,
+      error: r3(median(model)),
+      usualError: r3(median(usual)),
+      persistenceError: r3(median(persistence)),
+      ...(lastWeek.length >= MIN_SCORED ? { lastWeekError: r3(median(lastWeek)), lastWeekHours: lastWeek.length } : {}),
+    });
+  }
+  const first = out.find((s) => s.lead === SKILL_LEAD);
+  return first ? { ...first, leads: out } : null;
+}
+
+export interface LeadAccuracy {
+  lead: number;
+  /** How many of its forecasts were scored. */
+  hours: number;
+  /** The median miss, as a fraction of what came. */
+  error: number;
+  /** The share of hours that landed in the likely range: about 0.8 when the range is as wide as it should be. */
+  inside: number;
+  /** Brier scores for the chances (0 is perfect), and the share of hours it happened. */
+  storm: { brier: number; happened: number };
+  gusts: { brier: number; happened: number };
+}
+
+export interface Accuracy {
+  /** Scored from here: the ledger's forecasts for hours since, by `model`. */
+  since: string;
+  model: string;
+  leads: LeadAccuracy[];
+}
+
+/** atmosphere_forecast_skill's answer, checked: the leads with MIN_SCORED hours or more, or null if none. */
+export function toAccuracy(body: unknown, model = MODEL_VERSION): Accuracy | null {
+  if (!isRecord(body) || !Array.isArray(body.leads)) return null;
+  const since = iso(body.since);
+  if (!since) return null;
+  const share = (x: unknown) => isCount(x) && num(x) <= 1;
+  const chance = (x: unknown) => (isRecord(x) && share(x.brier) && share(x.happened) ? { brier: num(x.brier), happened: num(x.happened) } : null);
+  const leads = body.leads.flatMap((l): LeadAccuracy[] => {
+    const c = counts(l, ['lead', 'hours', 'error', 'inside'] as const);
+    const storm = isRecord(l) ? chance(l.storm) : null;
+    const gusts = isRecord(l) ? chance(l.gusts) : null;
+    if (!c || !Number.isInteger(c.lead) || c.lead < 1 || c.hours < MIN_SCORED || c.inside > 1 || !storm || !gusts) return [];
+    return [{ lead: c.lead, hours: c.hours, error: c.error, inside: c.inside, storm, gusts }];
+  });
+  return leads.length ? { since, model, leads: leads.sort((a, b) => a.lead - b.lead) } : null;
+}
+
+/** The ledger's scores for this model over the last ACCURACY_DAYS (atmosphere/sql/atmosphere_forecast.sql). */
+export async function readAccuracy(db: Supabase, at: number): Promise<Accuracy | null> {
+  const since = new Date(Math.floor((at - ACCURACY_DAYS * DAY) / HOUR) * HOUR).toISOString();
+  return toAccuracy(await db.rpc('atmosphere_forecast_skill', { since, model_version: MODEL_VERSION }));
 }
 
 /** A sunrise or sunset has to hold this many hours. */
@@ -343,7 +460,7 @@ export interface ForecastDeps {
 
 /** The PostgREST path for the hours it reads, up to `at`. */
 export function hoursPath(at: number): string {
-  const params = new URLSearchParams({ select: 'hour,seconds_covered,creates', order: 'hour.asc', limit: '1000' });
+  const params = new URLSearchParams({ select: 'hour,seconds_covered,creates,steady', order: 'hour.asc', limit: '1000' });
   params.set('hour', `gte.${new Date(at - HISTORY_MS).toISOString()}`);
   return `atmosphere_hour?${params}`;
 }
@@ -356,9 +473,16 @@ export function createForecastHandlers(deps: ForecastDeps = {}) {
 
   async function GET(request: Request): Promise<Response> {
     const at = now();
+    const db = supabase(env(), fetchImpl);
+    // The ledger's scores are an extra, read alongside the hours: without them (its table not
+    // made yet, or Supabase slow) the forecast still comes, just without `accuracy`.
+    const ledger = readAccuracy(db, at).then(
+      (accuracy) => ({ accuracy }),
+      (error: unknown) => ({ accuracy: null, error: (error as Error)?.message ?? 'Error' }),
+    );
     let rows: unknown;
     try {
-      rows = await supabase(env(), fetchImpl).get(hoursPath(at));
+      rows = await db.get(hoursPath(at));
       if (!Array.isArray(rows)) throw new Error('supabase answered something other than rows');
     } catch (error) {
       log({ event: 'forecast_error', error: (error as Error)?.message ?? 'Error' });
@@ -369,18 +493,22 @@ export function createForecastHandlers(deps: ForecastDeps = {}) {
     const whole = obs.filter((o) => o.seconds >= MIN_SECONDS && o.t >= at - USUAL_DAYS * DAY).length;
     const basis = { hours: whole, days: Math.floor(whole / 24) };
     const m = fit(obs, at);
-    if (!m) return json(request, 200, { madeAt, basis, learning: true }, CACHE);
+    if (!m) return json(request, 200, { madeAt, model: MODEL_VERSION, basis, learning: true }, CACHE);
     const start = m.start;
+    const read = await ledger;
+    if ('error' in read) log({ event: 'forecast_accuracy_error', error: read.error });
     return json(
       request,
       200,
       {
         madeAt,
+        model: MODEL_VERSION,
         basis,
         now: { t: new Date(start.t).toISOString(), perSecond: round1(Math.exp(start.v)), seconds: start.seconds, condition: conditionFor(Math.exp(start.v)) },
         hours: forecast(m),
         sun: sunEvents(m),
         skill: skillOf(obs, at) ?? undefined,
+        accuracy: read.accuracy ?? undefined,
       },
       CACHE,
     );

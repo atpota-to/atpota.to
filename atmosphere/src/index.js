@@ -4,6 +4,7 @@
 // See README.md, and atmosphere/SPEC.md in atpota-to/atpota.to for the brief.
 
 import { loadConfig } from './config.js';
+import { createForecastLedger, LEDGER_TICK_MS } from './forecast-ledger.js';
 import { createHostActivity } from './host-activity.js';
 import { createHostWatch, createHostWriter, HostCensus } from './hosts.js';
 import { createJetstream, REWIND_US } from './jetstream.js';
@@ -22,7 +23,12 @@ const log = createLogger(config.logLevel);
 const station = new Station();
 
 const { startMinute, startCursorUs } = resumePoint(loadState(config.stateFile), Date.now(), config.maxReplaySeconds, REWIND_US);
-log.info('starting', { startMinute: new Date(startMinute * 1000).toISOString(), replayFrom: startCursorUs === null ? null : new Date(startCursorUs / 1000).toISOString(), writer: config.supabase ? 'supabase' : 'off' });
+log.info('starting', {
+  startMinute: new Date(startMinute * 1000).toISOString(),
+  replayFrom: startCursorUs === null ? null : new Date(startCursorUs / 1000).toISOString(),
+  writer: config.supabase ? 'supabase' : 'off',
+  forecastLedger: config.supabase && config.forecastLedger ? config.forecastLedger.url : 'off',
+});
 
 // who's active on each independent PDS host (host-activity.js): every message is looked up in its directory
 const rest = config.supabase ? supabaseRest(config.supabase) : null;
@@ -83,6 +89,9 @@ const repair = writer
     })
   : null;
 
+// what the weather report's forecast said, once an hour, so it can be scored against what came (forecast-ledger.js)
+const forecastLedger = rest && config.forecastLedger ? createForecastLedger({ upsert: rest.upsert, log, ...config.forecastLedger }) : null;
+
 const server = createServer({ station, secret: config.secret, hosts: hostWatch.census, repair: repair?.status });
 server.listen(config.port, config.host, () => log.info('listening', { host: config.host, port: config.port }));
 
@@ -94,6 +103,7 @@ const timers = [
   setInterval(() => station.prune(), 10_000),
   setInterval(() => repair?.tick(), 5000),
   setInterval(() => repair?.scan(), REPAIR_EVERY_MS),
+  setInterval(() => forecastLedger?.tick().catch((err) => log.error('forecast ledger tick failed', { err })), LEDGER_TICK_MS),
   setInterval(() => {
     const c = station.counts;
     const h = health(station, Date.now());

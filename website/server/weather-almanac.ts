@@ -9,9 +9,14 @@
  *            whole minute by new records a second, every app (atmosphere_today's
  *            recordsHigh / recordsLow)
  *   normal   the last hour against the same hour on the days before and on the same
- *            weekday in the weeks before (atmosphere_normal); the page words it. With
- *            it, when they can be read, the diversity index of the last whole hour and
- *            of the same hour on those days and weeks (readDiversity)
+ *            weekday in the weeks before (atmosphere_normal); the page words it, and the
+ *            droplet posts it when it runs far from usual. Its `creates` go by steady
+ *            counts, so one app's bulk import isn't a busy hour: no minute counts for more
+ *            than 3 times its window's median minute, with every new record in `raw`
+ *            (atmosphere/sql/atmosphere_normal_steady.sql; until that's applied, `creates`
+ *            are every record and there's no `raw`). With it, when they can be read, the
+ *            diversity index of the last whole hour and of the same hour on those days and
+ *            weeks (readDiversity)
  *   newApps  apps outside Bluesky heard in the last 24 hours that the station had never
  *            heard before (atmosphere_new_apps). Until the station has listened for
  *            WARMUP_MS, every app is new to it, so it says it's warming up instead. Each
@@ -84,13 +89,19 @@ export interface Today extends Sums {
   low: Extreme | null;
 }
 
+/**
+ * A window's sums. `creates` is what the comparison goes by: the window's steady count once
+ * atmosphere_normal has one, with every new record in `raw`; before, every new record.
+ */
+export type NormalSums = Sums & { raw?: number };
+
 export interface Normal {
   historyStart: string | null;
-  now: Sums;
+  now: NormalSums;
   /** The same hour on each of the 6 days before, where the station heard at least half of it. */
-  days: Sums & { windows: number };
+  days: NormalSums & { windows: number };
   /** The same hour and weekday in each of the 8 weeks before. */
-  weeks: Sums & { windows: number };
+  weeks: NormalSums & { windows: number };
   diversity?: NormalDiversity;
 }
 
@@ -163,13 +174,29 @@ export function toToday(body: unknown): Today | null {
   return { start, ...sums, high: extreme(body.recordsHigh), low: extreme(body.recordsLow) };
 }
 
+/**
+ * atmosphere_normal's answer, checked. It goes by steady counts only when every window has
+ * one (and none is over its window's records), so both sides of the comparison are counted
+ * the same way; the function from before atmosphere_normal_steady.sql has none, and then
+ * it goes by every record, as it did.
+ */
 export function toNormal(body: unknown): Normal | null {
   if (!isRecord(body)) return null;
   const now = counts(body.now, SUMS);
   const days = counts(body.days, [...SUMS, 'windows'] as const);
   const weeks = counts(body.weeks, [...SUMS, 'windows'] as const);
   if (!now || !days || !weeks) return null;
-  return { historyStart: iso(body.historyStart), now, days, weeks };
+  const historyStart = iso(body.historyStart);
+  const steadyOf = (x: unknown, creates: number) => (isRecord(x) && isCount(x.steady) && num(x.steady) <= creates ? num(x.steady) : null);
+  const steady = [steadyOf(body.now, now.creates), steadyOf(body.days, days.creates), steadyOf(body.weeks, weeks.creates)];
+  if (!steady.every((s): s is number => s !== null)) return { historyStart, now, days, weeks };
+  const [n, d, w] = steady;
+  return {
+    historyStart,
+    now: { ...now, creates: n!, raw: now.creates },
+    days: { ...days, creates: d!, raw: days.creates },
+    weeks: { ...weeks, creates: w!, raw: weeks.creates },
+  };
 }
 
 export function toNewApps(body: unknown, now: number): NewApps | null {

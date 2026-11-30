@@ -2,6 +2,7 @@
 // Everything comes from the environment (the unit's EnvironmentFile, .env).
 
 import path from 'node:path';
+import { DEFAULT_FORECAST_URL, DEFAULT_LEDGER_MINUTE } from './forecast-ledger.js';
 import { DEFAULT_RELAY } from './hosts.js';
 import { DEFAULT_URLS } from './jetstream.js';
 
@@ -18,11 +19,16 @@ function num(env, name, fallback) {
   return n;
 }
 
+/** A switch that's on unless it says off. */
+const isOff = (v) => /^(off|false|no|0)$/i.test(v);
+
 export function loadConfig(env = process.env) {
   const secret = opt(env, 'WEATHER_SECRET', '');
   if (secret.length < 32) throw new Error('WEATHER_SECRET must be set, at least 32 characters');
   const supabaseUrl = opt(env, 'SUPABASE_URL', '');
   const supabaseKey = opt(env, 'SUPABASE_SERVICE_ROLE_KEY', '');
+  const ledgerMinute = num(env, 'FORECAST_LEDGER_MINUTE', DEFAULT_LEDGER_MINUTE);
+  if (!Number.isInteger(ledgerMinute) || ledgerMinute < 0 || ledgerMinute > 59) throw new Error(`env FORECAST_LEDGER_MINUTE is not a minute of the hour: ${ledgerMinute}`);
   return {
     jetstreamUrls: opt(env, 'JETSTREAM_URLS', DEFAULT_URLS.join(','))
       .split(',')
@@ -39,6 +45,9 @@ export function loadConfig(env = process.env) {
     // which independent host each account lives on, by a hash of its DID (host-activity.js); beside the state file
     hostDirectoryFile: opt(env, 'HOST_DIRECTORY_FILE', path.join(path.dirname(opt(env, 'STATE_FILE', 'state.json')), 'host-directory.json')),
     maxReplaySeconds: num(env, 'MAX_REPLAY_SECONDS', 1800),
+    // the forecast's ledger (forecast-ledger.js): what the weather report's forecast said,
+    // once an hour, `minute` past; off with FORECAST_LEDGER=off, and without Supabase
+    forecastLedger: isOff(opt(env, 'FORECAST_LEDGER', 'on')) ? null : { url: opt(env, 'FORECAST_URL', DEFAULT_FORECAST_URL), minute: ledgerMinute },
     logLevel: opt(env, 'LOG_LEVEL', 'info'),
   };
 }

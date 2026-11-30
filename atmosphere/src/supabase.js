@@ -21,11 +21,14 @@ export function supabaseRest({ url, key, fetch = globalThis.fetch }) {
   }
 
   return {
-    /** Inserts rows, replacing any with the same `conflict` columns. */
-    async upsert(table, conflict, rows) {
+    /**
+     * Inserts rows, replacing any with the same `conflict` columns; with `ignoreDuplicates`,
+     * keeping those instead (the forecast's ledger keeps what it said first).
+     */
+    async upsert(table, conflict, rows, { ignoreDuplicates = false } = {}) {
       await call(`${table}?on_conflict=${conflict}`, {
         method: 'POST',
-        headers: { ...headers, 'content-type': 'application/json', prefer: 'resolution=merge-duplicates,return=minimal' },
+        headers: { ...headers, 'content-type': 'application/json', prefer: `resolution=${ignoreDuplicates ? 'ignore' : 'merge'}-duplicates,return=minimal` },
         body: JSON.stringify(rows),
       });
     },
