@@ -102,7 +102,9 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS rejections_gate_idx ON rejections (gate, rejected_at);
 
-  -- Opt-outs and manual blocks. Permanent; no appeal flow in v1.
+  -- Opt-outs and manual blocks. An opt-out can be undone by the person ("poe come
+  -- back", gates/inbound.js comeBackPhrase) or by an admin on the admin page;
+  -- a manual block only by an admin.
   CREATE TABLE IF NOT EXISTS denylist (
     did        TEXT PRIMARY KEY,
     reason     TEXT NOT NULL,              -- opt_out | manual
@@ -572,6 +574,25 @@ export function recordReply(r) {
 // --- denylist / backoff ---------------------------------------------------
 export function isDenied(did) {
   return !!db.prepare(`SELECT 1 AS hit FROM denylist WHERE did = ?`).get(did);
+}
+/** Whether this account is on the denylist because it asked to be left alone. */
+export function isOptedOut(did) {
+  return !!db.prepare(`SELECT 1 AS hit FROM denylist WHERE did = ? AND reason = 'opt_out'`).get(did);
+}
+/** Take an account off the denylist. Returns the row it had, or null. */
+export function undeny(did, { onlyReason = null } = {}) {
+  const row = db.prepare(`SELECT * FROM denylist WHERE did = ?`).get(did);
+  if (!row || (onlyReason && row.reason !== onlyReason)) return null;
+  db.prepare(`DELETE FROM denylist WHERE did = ?`).run(did);
+  logger.warn('denylist remove', { did, reason: row.reason });
+  return row;
+}
+/** Everyone on the denylist, newest first, with the handle they last wrote to Poe with. */
+export function denylist() {
+  return db.prepare(`SELECT d.did, d.reason, d.detail, d.added_at,
+      (SELECT q.author_handle FROM queue q WHERE q.author_did = d.did AND q.author_handle IS NOT NULL
+        ORDER BY q.id DESC LIMIT 1) AS handle
+    FROM denylist d ORDER BY d.added_at DESC`).all();
 }
 export function deny(did, reason, detail) {
   db.prepare(

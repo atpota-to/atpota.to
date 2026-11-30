@@ -25,6 +25,7 @@ function inboundDeps(now = new Date()) {
     botHandle: config.botHandle,
     gates: gates(),
     isDenied: db.isDenied,
+    isOptedOut: db.isOptedOut,
     deny: db.deny,
     backoffUntil: db.backoffUntil,
     setBackoff: db.setBackoff,
@@ -144,9 +145,32 @@ export async function processQueuedMatch(queueId, match, stats, { napReplay = fa
   const verdict = evaluateInbound(match, { ...inboundDeps(), napReplay });
 
   if (!verdict.ok) {
+    // Coming back after an opt-out: off the denylist, and one fixed reply.
+    if (verdict.optIn) {
+      db.undeny(match.authorDid, { onlyReason: 'opt_out' });
+      db.recordRejection(queueId, 'inbound', verdict.gate, verdict.detail, match.text);
+      db.setStatus(queueId, 'gated_out', { gate: verdict.gate, gate_detail: verdict.detail, settled_at: db.nowIso() });
+      stats.gated++;
+      const { postFixedNotice, OPT_OUT_ACK, WELCOME_BACK } = await import('./poster.js');
+      postFixedNotice(db.getQueueRow(queueId), WELCOME_BACK, 'opt_in', { notAfter: [OPT_OUT_ACK, WELCOME_BACK] })
+        .catch((err) => logger.error('welcome-back reply threw', { queueId, err }));
+      return `gated:${verdict.gate}`;
+    }
+
     // An opt-out is the one inbound "failure" that changes durable state.
     if (verdict.optOut) {
+      // Only the first time: a second "stop" from someone already opted out
+      // isn't answered again.
+      const firstTime = !db.isDenied(match.authorDid);
       db.deny(match.authorDid, 'opt_out', verdict.detail);
+
+      // Everyone but "forget me" (which gets its own farewell turn below) is told,
+      // once, that it worked and how to undo it.
+      if (firstTime && !verdict.forgetMemory && !napReplay) {
+        const { postFixedNotice, OPT_OUT_ACK, WELCOME_BACK } = await import('./poster.js');
+        postFixedNotice(db.getQueueRow(queueId), OPT_OUT_ACK, 'opt_out', { notAfter: [OPT_OUT_ACK, WELCOME_BACK] })
+          .catch((err) => logger.error('opt-out acknowledgment threw', { queueId, err }));
+      }
 
       // Forgetting is done here, in code, rather than trusted to the farewell
       // turn below: the public record and the droplet's copy, then the agent's

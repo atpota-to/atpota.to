@@ -149,6 +149,21 @@ describe('/api/admin', () => {
     expect(calls[1]!.url).toBe('https://droplet.example/admin/nap');
   });
 
+  it('reads the denylist from the droplet, and lifts one block by DID', async () => {
+    const { fetchImpl, calls } = upstreams(() => Response.json({ people: [] }));
+    const h = handlers(ENV, ADMIN, fetchImpl);
+    expect((await h.GET(get('view=denylist'))).status).toBe(200);
+    expect(calls[0]!.url).toBe('https://droplet.example/admin/denylist');
+    expect((await h.POST(post({ target: 'undeny', did: 'did:plc:ffffffffffffffffffffffff' }))).status).toBe(200);
+    expect(calls[1]!.url).toBe('https://droplet.example/admin/denylist');
+    expect(calls[1]!.body).toEqual({ did: 'did:plc:ffffffffffffffffffffffff' });
+    calls.length = 0;
+    for (const did of ['', 'nobody', 'did:plc:short', 'did:plc:ffffffffffffffffffffffff; drop']) {
+      expect((await h.POST(post({ target: 'undeny', did }))).status, did).toBe(400);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
   it("reads what poe didn't say from the droplet, with only the filters the page offers", async () => {
     const { fetchImpl, calls } = upstreams(() => Response.json({ rows: [], counts: {} }));
     const h = handlers(ENV, ADMIN, fetchImpl);

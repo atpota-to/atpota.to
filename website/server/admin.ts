@@ -18,8 +18,8 @@
  *   ADMIN_SHARED_SECRET     required (503 without it)
  *   DROPLET_ADMIN_ORIGIN    default https://hook.atpota.to
  *
- * GET  ?view=overview | history&slot=&scope= | person&did= | digest | outcomes&days=&kind=&gate=
- * POST { target: "memory" | "restore" | "guidance" | "nap" | "label", ... }
+ * GET  ?view=overview | history&slot=&scope= | person&did= | digest | outcomes&days=&kind=&gate= | denylist
+ * POST { target: "memory" | "restore" | "guidance" | "nap" | "label" | "undeny", ... }
  *
  * Every view and target is listed here, and anything else is refused before it reaches an
  * upstream: the droplet answers only the paths this file asks for.
@@ -191,6 +191,7 @@ export function createAdminHandlers(deps: AdminDeps = {}): AdminHandlers {
       return answer(await memory({ action: 'read', slot: 'person', did }, config, who.did));
     }
     if (view === 'digest') return answer(await droplet('/admin/digest', config, who.did));
+    if (view === 'denylist') return answer(await droplet('/admin/denylist', config, who.did));
     if (view === 'outcomes') {
       const days = params.get('days') || '7';
       const kind = params.get('kind') || '';
@@ -215,7 +216,7 @@ export function createAdminHandlers(deps: AdminDeps = {}): AdminHandlers {
     const parsed = parseJson(raw.text);
     const body = parsed.ok && parsed.value && typeof parsed.value === 'object' ? (parsed.value as Record<string, unknown>) : null;
     if (!body) return fail(400, 'send a JSON object');
-    const target = ['memory', 'restore', 'guidance', 'nap', 'label'].includes(String(body.target)) ? String(body.target) : 'unknown';
+    const target = ['memory', 'restore', 'guidance', 'nap', 'label', 'undeny'].includes(String(body.target)) ? String(body.target) : 'unknown';
     log({ event: 'admin', status: 200, code: `post_${target}` });
 
     switch (body.target) {
@@ -260,8 +261,14 @@ export function createAdminHandlers(deps: AdminDeps = {}): AdminHandlers {
         if (note !== null && (typeof note !== 'string' || note.length > NOTE_MAX)) return fail(400, `a note is text, up to ${NOTE_MAX} characters`);
         return answer(await droplet('/admin/label', config, who.did, { kind, refId, verdict, ...(note ? { note } : {}) }));
       }
+      case 'undeny': {
+        // Let someone Poe won't answer be answered again.
+        const did = String(body.did ?? '');
+        if (!DID_RE.test(did)) return fail(400, 'whose block?');
+        return answer(await droplet('/admin/denylist', config, who.did, { did }));
+      }
       default:
-        return fail(400, 'target must be memory, restore, guidance, nap or label');
+        return fail(400, 'target must be memory, restore, guidance, nap, label or undeny');
     }
   }
 

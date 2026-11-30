@@ -123,6 +123,29 @@ export function adminPeople() {
   }));
 }
 
+// --- people Poe won't answer -----------------------------------------------------
+// The denylist: everyone who opted out ("stop", "leave me alone", "forget me") and
+// anyone blocked by hand. Someone who opted out can come back themselves by
+// saying "poe come back" (gates/inbound.js comeBackPhrase); a manual block, or
+// someone who can't or won't say it, is lifted here.
+
+/** Everyone on the denylist, newest first, with the handle they last wrote to Poe with. */
+export function adminDenylist() {
+  return db.denylist().map((d) => ({
+    did: d.did, handle: d.handle ?? null, reason: d.reason, detail: d.detail ?? null, addedAt: d.added_at,
+  }));
+}
+
+/** Take one account off the denylist: { did }. */
+export function adminUndeny(by, body) {
+  const did = typeof body?.did === 'string' ? body.did : '';
+  if (!/^did:(plc|web):[^\s]{1,290}$/.test(did)) throw new AdminRequestError('that is not a DID');
+  const removed = db.undeny(did);
+  if (!removed) throw new AdminRequestError('that account is not on the denylist', 404);
+  logger.warn('denylist: lifted on the admin page', { did, by, reason: removed.reason });
+  return { did, removed: true, people: adminDenylist() };
+}
+
 // --- what Poe didn't say -------------------------------------------------------
 // The mentions it let go, the drafts it wasn't allowed to send or chose not to,
 // the fallback replies it sent instead, and the weather it didn't post: the rows
@@ -384,6 +407,8 @@ export async function handleAdmin(req, res) {
         return reply(res, 200, adminOutcomes({ days: param('days'), kind: param('kind'), gate: param('gate'), limit: param('limit') }));
       }
       case 'POST /admin/label': return reply(res, 200, adminLabel(who.did, await readJson(req)));
+      case 'GET /admin/denylist': return reply(res, 200, { people: adminDenylist() });
+      case 'POST /admin/denylist': return reply(res, 200, adminUndeny(who.did, await readJson(req)));
       case 'GET /admin/memory/history': {
         const slot = url.searchParams.get('slot') ?? '';
         const scope = url.searchParams.get('scope') ?? '';

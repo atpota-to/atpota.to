@@ -256,6 +256,41 @@ describe('admin page', () => {
     expect(weather!.querySelector('[data-verdict="should_have_posted"]')!.getAttribute('aria-pressed')).toBe('true');
   });
 
+  it("lists who poe won't answer when its tab opens, and answers someone again only after asking", async () => {
+    let people = [
+      { did: 'did:plc:ffffffffffffffffffffffff', handle: 'quiet.example', reason: 'opt_out', detail: 'stop phrase: shut up', addedAt: '2026-11-20T10:00:00Z' },
+      { did: 'did:plc:gggggggggggggggggggggggg', handle: null, reason: 'manual', detail: '<b>spam</b>', addedAt: '2026-11-10T10:00:00Z' },
+    ];
+    const { fetchImpl, calls } = site((url, init) => {
+      if (init.method === 'POST') {
+        people = people.filter((p) => p.did !== JSON.parse(String(init.body)).did);
+        return Response.json({ removed: true, people });
+      }
+      return Response.json(url.includes('view=denylist') ? { people } : url.includes('view=outcomes') ? OUTCOMES : OVERVIEW);
+    });
+    let asked = '';
+    const { $ } = await mount(auth(fakeSession()), fetchImpl, ((q: string) => { asked = q; return asked.includes('@quiet.example'); }) as never);
+    expect(calls.some((c) => c.url.includes('view=denylist'))).toBe(false);
+    $<HTMLButtonElement>('[data-tab="denylist"]').click();
+    await flush();
+    const panel = $('[data-panel="denylist"]');
+    expect(panel.textContent).toContain("poe won't answer 2 people");
+    expect(panel.textContent).toContain('@quiet.example · opted out (stop phrase: shut up)');
+    expect(panel.textContent).toContain('blocked (<b>spam</b>)');
+    expect(panel.querySelector('b')).toBeNull();
+
+    const [quiet, blocked] = [...panel.querySelectorAll<HTMLElement>('.admin-person')];
+    blocked!.querySelector('button')!.click();
+    await flush();
+    expect(calls.filter((c) => c.init.method === 'POST')).toHaveLength(0);
+    quiet!.querySelector('button')!.click();
+    await flush();
+    expect(calls.filter((c) => c.init.method === 'POST').map((c) => JSON.parse(String(c.init.body))))
+      .toEqual([{ target: 'undeny', did: 'did:plc:ffffffffffffffffffffffff' }]);
+    expect($('[data-admin-status]').textContent).toBe('poe will answer @quiet.example again.');
+    expect($('[data-panel="denylist"]').textContent).toContain("poe won't answer 1 person");
+  });
+
   it('adds guidance for the arenas ticked', async () => {
     const { fetchImpl, calls } = site((url, init) => (init.method === 'POST' ? Response.json({ id: 10 }) : Response.json(OVERVIEW)));
     const { $ } = await mount(auth(fakeSession()), fetchImpl);

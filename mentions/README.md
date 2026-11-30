@@ -384,7 +384,7 @@ signed record, never from parsing text.
 Inbound, in order. Every one exists because a bot without it has embarrassed
 somebody:
 
-`self` → `opt_out` → `denylist` → `bot_loop_backoff` → `staleness` → `language`
+`self` → `opt_out` → `opt_in` → `denylist` → `bot_loop_backoff` → `staleness` → `language`
 → `substance` → `mention_crowd` → `thread_depth` → `bot_loop` → `per_account_rate`
 → `global_rate`
 
@@ -409,6 +409,20 @@ it, and the gates refuse it. It is the one failure that compounds without limit.
 Opt-out is checked **before** the denylist and before every rate limit: somebody
 asking to be left alone has to be heard even when they are already rate limited,
 or the only way to opt out is to not be talking to us.
+
+An opt-out other than "forget me" gets one fixed reply the first time, so the
+person knows it worked and how to undo it: "okay, i'll stay out of your mentions
+from now on. if you ever want me back, just say "poe come back"." (`OPT_OUT_ACK`
+in `src/poster.js`). "forget me" keeps its farewell turn instead. `opt_in` is how
+they come back: a short post from someone on the denylist **for an opt-out**
+that is essentially just "poe come back" (or "opt in", "you can reply again",
+"i'm back"; `comeBackPhrase` in `gates/inbound.js`) takes them off it and gets one
+fixed welcome back. It is their own signed post, so nobody else can lift it. A
+manual block (any other `reason` in `denylist`) is lifted only on the admin
+page's "won't answer" tab, which also lifts opt-outs for someone who asks another
+way. The two fixed replies go out at most once a day per person between them, so
+"stop", "come back", "stop" is one reply. Until 2026-11-30 an opt-out was silent
+and permanent, with no way back.
 
 Outbound: `kill_switch` → `empty` → `length_graphemes` → `markdown` →
 `third_party_mention` → `too_many_links` → `unsourced_link` → `duplicate`.
@@ -455,9 +469,9 @@ weather post, which can tag only the apps' own accounts the droplet checked
 before Poe was asked (see [Tagging an app's account](#tagging-an-apps-account)),
 and a reply, which can tag only the operator (below).
 
-**Opt-out phrases are matched as demands, not as words.** A denylisting is
-permanent with no appeal flow, so a false positive silently and forever stops
-answering somebody who was asking a question — and several stop phrases are
+**Opt-out phrases are matched as demands, not as words.** A false positive
+stops answering somebody who was asking a question until they say "poe come
+back" or an admin lifts it — and several stop phrases are
 perfectly ordinary things to ask an atproto bot: *"how do I opt out of the
 firehose?"*, *"how do I make the PDS forget me?"*, *"does the error go away if I
 rebuild?"*. A question mark, a request word, or more than 80 characters means it
@@ -1200,8 +1214,9 @@ read and write each slot, in which arena, is one table,
 - **The admin API** (`src/admin.js`, `/admin/` on the callback server): the
   website's admin page (`website/server/admin.ts`) reads state, guidance,
   people (with the handle each last mentioned Poe with, from the queue) and the
-  backup log, changes guidance, naps or wakes Poe, and reads and labels what Poe
-  didn't say (below). Every
+  backup log, changes guidance, naps or wakes Poe, reads and labels what Poe
+  didn't say (below), and lists who Poe won't answer (`GET /admin/denylist`,
+  the "won't answer" tab) and lifts one (`POST /admin/denylist` with `{ did }`). Every
   request needs `ADMIN_SHARED_SECRET` (never `DROPLET_SHARED_SECRET`; unset, it
   answers 503) and `x-atpotato-admin-did` naming an `ADMIN_DIDS` admin or Poe.
   Memory itself is edited through the agent's `/admin/memory`. Every route rides

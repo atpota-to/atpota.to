@@ -205,6 +205,28 @@ test('/admin/outcomes and /admin/label are admins\' only, and a label is one per
   });
 });
 
+test('/admin/denylist lists who Poe won\'t answer, and an admin can lift one', async () => {
+  const QUIET2 = 'did:plc:quietquietquietquietquie';
+  db.deny(QUIET2, 'opt_out', 'stop phrase: leave me alone');
+  await withServer(async (base) => {
+    const get = (headers = as()) => fetch(`${base}/admin/denylist`, { headers });
+    const lift = (body, headers = as()) => fetch(`${base}/admin/denylist`, {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal((await get({})).status, 401);
+    assert.equal((await get(as(OTHER))).status, 403);
+    assert.equal((await lift({ did: QUIET2 }, as(OTHER))).status, 403);
+    const listed = await (await get()).json();
+    const row = listed.people.find((p) => p.did === QUIET2);
+    assert.deepEqual({ reason: row.reason, detail: row.detail }, { reason: 'opt_out', detail: 'stop phrase: leave me alone' });
+    assert.equal((await lift({ did: 'nobody' })).status, 400);
+    const lifted = await (await lift({ did: QUIET2 })).json();
+    assert.equal(lifted.removed, true);
+    assert.equal(lifted.people.some((p) => p.did === QUIET2), false);
+    assert.equal(db.isDenied(QUIET2), false);
+    assert.equal((await lift({ did: QUIET2 })).status, 404, 'not on it any more');
+  });
+});
+
 test('the export marks every case for paraphrasing, names nobody, and leaves out the denylisted', () => {
   db.setReviewLabel({ kind: 'declined', refId: declined, verdict: 'should_have_answered', byDid: ADMIN, note: 'it was small talk, say hi' });
   db.setReviewLabel({ kind: 'weather', refId: skipped, verdict: 'good_skip', byDid: ADMIN });

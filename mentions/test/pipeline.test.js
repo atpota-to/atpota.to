@@ -511,6 +511,50 @@ test('a rate-limited person gets one warm notice, then silence', async () => {
   }
 });
 
+test('an opt-out is acknowledged once, and "poe come back" lifts it', async () => {
+  const stats = freshStats();
+  const did = 'did:plc:optoutcomeback0000000';
+  const { OPT_OUT_ACK, WELCOME_BACK, postFixedNotice } = poster;
+  try {
+    assert.equal(await pipeline.processMatch(makeMatch({ did, rkey: '3mvsOPTOUT0001', text: '@atpota.to leave me alone' }), stats), 'gated:opt_out');
+    assert.equal(db.isOptedOut(did), true);
+    assert.equal(await pipeline.processMatch(makeMatch({ did, rkey: '3mvsOPTOUT0002', text: '@atpota.to what is a DID?' }), stats), 'gated:denylist');
+
+    assert.equal(await pipeline.processMatch(makeMatch({ did, rkey: '3mvsOPTOUT0003', text: '@atpota.to poe come back' }), stats), 'gated:opt_in');
+    assert.equal(db.isDenied(did), false, 'off the denylist');
+
+    // A manual block is only an admin's to lift.
+    db.deny(did, 'manual', 'by hand');
+    assert.equal(await pipeline.processMatch(makeMatch({ did, rkey: '3mvsOPTOUT0004', text: '@atpota.to poe come back' }), stats), 'gated:denylist');
+    assert.equal(db.isDenied(did), true);
+    assert.equal(db.undeny(did, { onlyReason: 'opt_out' }), null);
+    assert.equal(db.undeny(did).reason, 'manual');
+  } finally {
+    db.db.prepare('DELETE FROM denylist WHERE did = ?').run(did);
+  }
+
+  // Both lines pass the gates they are posted through, and say the phrase the gate listens for.
+  const { evaluateOutbound } = await import('../src/gates/outbound.js');
+  const { gates } = await import('../src/config.js');
+  const { comeBackPhrase } = await import('../src/gates/inbound.js');
+  for (const text of [OPT_OUT_ACK, WELCOME_BACK]) {
+    const v = evaluateOutbound(text, {
+      gates: gates(), botHandle: 'poe.atpota.to', replyingToDid: 'did:plc:x',
+      replyingToHandle: 'a.bsky.social', lastReplyText: null, allowedLinks: null, killSwitch: () => null,
+    });
+    assert.equal(v.ok, true, `${text.slice(0, 30)} (${v.gate})`);
+  }
+  assert.equal(comeBackPhrase(`@atpota.to ${OPT_OUT_ACK.match(/"([^"]+)"/)[1]}`, 'atpota.to'), true);
+
+  // Once a day at most: "stop", "come back", "stop" is one reply, not three.
+  const row = { id: 1, author_did: 'did:plc:flipflop00000000000000', uri: 'at://x/app.bsky.feed.post/1' };
+  db.db.prepare(`INSERT INTO replies (queue_id, author_did, in_reply_to, reply_uri, reply_cid, text, post_count, posted_at)
+    VALUES (1, ?, 'at://x', 'at://r', 'c', ?, 1, ?)`).run(row.author_did, OPT_OUT_ACK, new Date().toISOString());
+  assert.deepEqual(await postFixedNotice(row, WELCOME_BACK, 'opt_in', { notAfter: [OPT_OUT_ACK, WELCOME_BACK] }),
+    { posted: false, reason: 'recently' });
+  db.db.prepare('DELETE FROM replies WHERE author_did = ?').run(row.author_did);
+});
+
 test('a recoverable refusal gets one rewrite, then a gated fixed reply', async () => {
   const stats = freshStats();
   await pipeline.processMatch(makeMatch({ rkey: '3mvsRETRY0001' }), stats);

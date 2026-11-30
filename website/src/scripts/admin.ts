@@ -46,6 +46,15 @@ export interface Person {
 }
 export interface Version { id: number; slot: string; scope: string; content: string; source: string; at: string }
 type Failed = { error: string };
+/** Someone on the droplet's denylist (mentions/src/admin.js adminDenylist). */
+export interface DeniedPerson {
+  did: string;
+  handle: string | null;
+  reason: string;
+  detail: string | null;
+  addedAt: string;
+}
+
 export interface Overview {
   me: { did: string; handle: string | null };
   admins: string[];
@@ -210,7 +219,10 @@ export async function init(opts: AdminOptions = {}): Promise<void> {
 
   // Panels that fetch their own data the first time their tab opens, rather than with the
   // overview. A new one is a tab and a section in admin/index.html and a loader here.
-  const lazyPanels: Record<string, () => Promise<void>> = { outcomes: () => loadOutcomes() };
+  const lazyPanels: Record<string, () => Promise<void>> = {
+    outcomes: () => loadOutcomes(),
+    denylist: () => loadDenylist(),
+  };
   const lazyLoaded = new Set<string>();
   function openLazy(name: string | undefined): void {
     if (!name || !lazyPanels[name] || lazyLoaded.has(name) || !api) return;
@@ -771,6 +783,53 @@ export async function init(opts: AdminOptions = {}): Promise<void> {
     const shown = out.rows?.length ?? 0;
     parts.more.textContent = !shown ? 'nothing here for these filters.'
       : out.total > shown ? `the newest ${shown} of ${out.total}.` : '';
+  }
+
+  // ---------- people poe won't answer ----------
+  // The denylist: people who opted out, and anyone blocked by hand. Someone who opted
+  // out can come back by saying "poe come back" to it; this is for everyone else.
+  function renderDenylist(people: DeniedPerson[]): void {
+    const panel = panels.denylist;
+    if (!panel) return;
+    panel.replaceChildren(el(doc, 'p', { class: 'admin-muted' }, people.length
+      ? `poe won't answer ${count(people.length, 'person').replace(/persons$/, 'people')}. someone who opted out can say "poe come back" to undo it themselves.`
+      : 'poe answers everyone right now.'));
+    const list = el(doc, 'ul', { class: 'admin-list' });
+    for (const person of people) {
+      const li = el(doc, 'li', { class: 'tile admin-person' });
+      const lift = el(doc, 'button', { type: 'button', class: 'btn btn--ghost btn--sm' }, 'answer them again');
+      const who = person.handle ? `@${person.handle}` : person.did;
+      const why = `${person.reason === 'opt_out' ? 'opted out' : 'blocked'}${person.detail ? ` (${person.detail})` : ''}`;
+      li.append(
+        el(doc, 'a', { class: 'admin-link', href: `https://bsky.app/profile/${person.did}`, rel: 'noreferrer', title: person.did }, who),
+        el(doc, 'span', { class: 'admin-muted' }, ` · ${why} · ${day(person.addedAt)}`),
+        lift,
+      );
+      lift.addEventListener('click', async () => {
+        if (!api || isBusy(lift)) return;
+        if (!ask(`let poe answer ${who} again? only do this if they want it.`)) return;
+        setBusy(lift, true);
+        const result = await api.post({ target: 'undeny', did: person.did });
+        setBusy(lift, false);
+        if (!result.ok) return say(result.message);
+        renderDenylist((result.body as { people?: DeniedPerson[] }).people ?? []);
+        say(`poe will answer ${who} again.`);
+      });
+      list.append(li);
+    }
+    panel.append(list);
+  }
+
+  async function loadDenylist(): Promise<void> {
+    const panel = panels.denylist;
+    if (!api || !panel) return;
+    panel.replaceChildren(el(doc, 'p', { class: 'admin-muted' }, 'loading…'));
+    const result = await api.get({ view: 'denylist' });
+    if (!result.ok) {
+      panel.replaceChildren(el(doc, 'p', { class: 'admin-muted' }, `the list didn't load (${result.message}).`));
+      return;
+    }
+    renderDenylist((result.body as { people?: DeniedPerson[] }).people ?? []);
   }
 
   async function load(): Promise<void> {
