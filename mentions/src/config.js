@@ -157,6 +157,10 @@ export const GATE_DEFAULTS = {
   weatherUnusualCooldownHours: 12,
   weatherMixedCooldownHours: 24,
   weatherNewAppCooldownHours: 24,
+  // ...unless Poe skipped it as a false alarm (gates/weather.js FALSE_ALARM_SKIPS:
+  // no data, nothing there on a closer look, one account's batch, an unsayable
+  // name). Then the next of that kind waits only this long.
+  weatherFalseAlarmCooldownHours: 2,
   // An hour this much busier than usual for it (a ratio), or this much quieter.
   weatherUnusualBusier: 1.4,
   weatherUnusualQuieter: 0.65,

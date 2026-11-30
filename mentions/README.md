@@ -998,9 +998,18 @@ out in the last 2 hours (`weatherMinGapMin`), or it has been asked 8 times in
 threshold is a `weather*` key in `gates.json`; `weatherKinds` lists the kinds it
 may ask about, so removing one turns it off.
 
+A skip comes with a code (`skip: one_account`), kept in `weather_post.skip_code`
+next to the words in `detail`: `no_data`, `not_real`, `one_account`, `name`,
+`repeat` or `other` (`SKIP_CODES` in `gates/weather.js`). The first four mean the
+moment was a false alarm, and one of those holds up the next of its kind for
+`weatherFalseAlarmCooldownHours` (2) instead of the kind's whole cooldown, so one
+account's import that looked like a storm doesn't keep a real storm an hour later
+from being asked about. Until 2026-11-30 every skip started the full cooldown. A
+skip without a code is treated as before.
+
 A moment goes to the agent as `POST /weather/moment` (shared secret) with the
 station's numbers and Poe's last five weather posts. Poe reads the station and
-answers with the post, or `skip`, on `DROPLET_CALLBACK_URL`, the URL a reply's
+answers with the post, or `skip: <code>`, on `DROPLET_CALLBACK_URL`, the URL a reply's
 draft comes back on; its `momentId` tells it from a reply, so nginx needs nothing
 new. When the post is about one part of the report, Poe names that page
 (`choose_weather_page`), and the draft carries it as `page`: `diversity`, `trends`,

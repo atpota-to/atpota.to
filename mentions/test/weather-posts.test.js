@@ -5,7 +5,7 @@ import { config, GATE_DEFAULTS } from '../src/config.js';
 import { db } from '../src/db.js';
 import {
   WEATHER_PAGE, WEATHER_PAGES, appAccountProblem, askGate, dueMoments, evaluateWeatherDraft, isSkip, lexiconAuthority, pickMoment,
-  postGate, weatherPageUrl,
+  postGate, skipCode, weatherPageUrl,
 } from '../src/gates/weather.js';
 import {
   parseReading, parseAlmanac, factsFor, weatherTick, receiveWeatherDraft, handleWeatherDraft, freshCardUrl, cardDesign, appOf, CARD_WAIT_MS,
@@ -210,7 +210,34 @@ test('the same thing is asked about once, and a kind cools down', () => {
   assert.equal(pickMoment([daily], [row('daily', '2026-10-20', 'posted', 1440, 1440)], NOW, g), daily, 'yesterday is yesterday');
 });
 
+test('a false alarm holds up its kind for 2 hours, not the kind\'s whole cooldown', () => {
+  const storm = { kind: 'storm', subject: '2026-10-21T17', trigger: {} };
+  const skipped = (code, minutesAgo) => ({ ...row('storm', '2026-10-21T13', 'skipped', minutesAgo), skip_code: code });
+  for (const code of ['no_data', 'not_real', 'one_account', 'name']) {
+    assert.equal(pickMoment([storm], [skipped(code, 180)], NOW, g), storm, `${code} three hours ago`);
+    assert.equal(pickMoment([storm], [skipped(code, 60)], NOW, g), null, `${code} an hour ago still holds`);
+  }
+  // A real moment skipped for its words, or for no code at all, keeps the whole cooldown.
+  for (const code of ['repeat', 'other', null]) {
+    assert.equal(pickMoment([storm], [skipped(code, 180)], NOW, g), null, `${code} three hours ago`);
+  }
+  // A posted storm still holds the kind for its 12 hours.
+  assert.equal(pickMoment([storm], [row('storm', '2026-10-21T13', 'posted', 180, 170)], NOW, g), null);
+  // And the same subject is never asked twice, false alarm or not.
+  const again = { ...storm, subject: '2026-10-21T13' };
+  assert.equal(pickMoment([again], [skipped('not_real', 600)], NOW, g), null);
+});
+
 // --- the draft ---------------------------------------------------------------------
+
+test('a skip\'s code is read when it is one of the codes, and kept null otherwise', () => {
+  assert.equal(skipCode('skip: one_account'), 'one_account');
+  assert.equal(skipCode('SKIP: Not_Real, the storm already passed'), 'not_real');
+  assert.equal(skipCode('skip — no_data'), 'no_data');
+  assert.equal(skipCode('skip'), null);
+  assert.equal(skipCode('skip: the storm already passed'), null);
+  assert.equal(skipCode('skip: bored'), null);
+});
 
 test('skip is a whole answer, never the start of a post', () => {
   for (const t of ['skip', 'SKIP', 'skip.', ' skip! ', 'skip: the storm already passed', 'skip — nothing new']) assert.ok(isSkip(t), t);
@@ -352,18 +379,20 @@ test('a due daily report goes to Poe, comes back as a post, and is posted with t
 
 test('skips, rejections and draft mode never post', async () => {
   const cases = [
-    ['skip: nothing new since this morning', 'skipped', null],
-    ['storm warning! thanks @friend.bsky.social', 'rejected', 'third_party_mention'],
+    ['skip: nothing new since this morning', 'skipped', null, null],
+    ['skip: one_account, a scrobble backfill', 'skipped', null, 'one_account'],
+    ['storm warning! thanks @friend.bsky.social', 'rejected', 'third_party_mention', null],
   ];
-  for (const [text, status, gate] of cases) {
+  for (const [text, status, gate, code] of cases) {
     clear();
     const w = fakeWorld();
     const { asked } = await weatherTick({ nowMs: NOW, deps: w.deps });
-    receiveWeatherDraft({ key: `k-${status}`, momentId: `wx-${asked.id}`, text });
+    receiveWeatherDraft({ key: `k-${status}-${code}`, momentId: `wx-${asked.id}`, text });
     await handleWeatherDraft(asked.id, w.deps);
     const stored = db.prepare('SELECT * FROM weather_post WHERE id = ?').get(asked.id);
     assert.equal(stored.status, status, text);
     assert.equal(stored.gate, gate, text);
+    assert.equal(stored.skip_code, code, text);
     assert.equal(w.posts.length, 0, text);
   }
 
