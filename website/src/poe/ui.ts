@@ -575,7 +575,9 @@ export class PoeWidget {
       const link = el(d, 'a', { class: 'poe-account__link', href: SIGN_IN_HREF }, again ? COPY.signInAgainLink : COPY.signInLink);
       this.account.append(link, d.createTextNode(again ? COPY.signInAgainAfter : COPY.signInAfter));
     } else if (state?.kind === 'signed-in') {
-      this.account.textContent = state.confirmed || state.handle ? COPY.knownAs(state.handle) : COPY.signedIn;
+      // "its notes" goes to /settings, where they can see each note and delete it.
+      const [before = '', after = ''] = (state.confirmed || state.handle ? COPY.knownAs(state.handle) : COPY.signedIn).split(COPY.notesLink);
+      this.account.append(before, el(d, 'a', { class: 'poe-account__link', href: '/settings' }, COPY.notesLink), after);
     }
     this.account.hidden = !this.account.firstChild;
   }
@@ -589,7 +591,7 @@ export class PoeWidget {
   private onAccountClick(event: Event): void {
     const link = (event.target as Element | null)?.closest?.('a');
     const dialog = this.doc.querySelector<HTMLDialogElement>('dialog[data-blog-signin][data-poe-ready]');
-    if (!link || !dialog) return;
+    if (!link || !dialog || link.getAttribute('href') !== SIGN_IN_HREF) return;
     event.preventDefault();
     this.root.dataset.handoff = '';
     dialog.dataset.from = 'poe';

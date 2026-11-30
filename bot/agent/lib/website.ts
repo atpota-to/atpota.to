@@ -112,6 +112,25 @@ export const WebsiteForget = z.strictObject({
 });
 
 /**
+ * A signed-in visitor asking, on the settings page, for every note Poe keeps
+ * about them. The proxy asks for the same proof as WebsiteForget, a token for
+ * the forget method, never the chat's (website/server/notes.ts says why).
+ */
+export const WebsiteNotes = z.strictObject({
+  did: z.string().regex(VISITOR_DID),
+});
+
+/**
+ * The same visitor deleting one of those notes, by the index Poe keeps it
+ * under. Indexes are never reused, so a stale one can only miss, never take
+ * out a different note.
+ */
+export const WebsiteRemoveNote = z.strictObject({
+  did: z.string().regex(VISITOR_DID),
+  index: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+});
+
+/**
  * The channel address for a chat. A signed-in visitor gets one of their own
  * under the same cookie, so signing in, signing out or switching accounts
  * starts a fresh session: notes recalled for one person never sit in a history

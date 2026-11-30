@@ -14,8 +14,10 @@ import {
 
 /**
  * Poe's memory, read and changed from outside a turn: by an admin on
- * atpota.to (channels/memory.ts, /admin/memory), and by the droplet when
- * someone asks to be forgotten or a month of journal needs summing up.
+ * atpota.to (channels/memory.ts, /admin/memory), by a signed-in visitor on
+ * atpota.to's settings page, for their own notes only (channels/website.ts),
+ * and by the droplet when someone asks to be forgotten or a month of journal
+ * needs summing up.
  *
  * Every write here is conditional on the version just read, like eve's own,
  * so it can't undo a note Poe saved a moment earlier, and every version is
@@ -120,35 +122,55 @@ function archiveView(archive: JournalArchive) {
 }
 
 /**
+ * What a change wrote, and whether the droplet took that version: for person
+ * notes, the hand-over that publishes them; for the rest, the backup log. True
+ * when there was nothing new to hand over.
+ */
+interface Changed { content: string; delivered: boolean }
+
+/**
  * Change one document: `change` gets the notes and counter as stored and
  * returns the new ones, or throws AdminError. Retries on a conflicting write.
  */
 async function changeNotes(
   place: Place, by: string, signal: AbortSignal,
   change: (current: { lastIndex: number; notes: Note[] }) => { lastIndex: number; notes: Note[] },
-): Promise<string> {
+): Promise<Changed> {
   for (let attempt = 0; attempt < 6; attempt++) {
     const doc = await memoryStore.read({ key: place.key, signal });
     const current = doc ? parseNotes(doc.content) : { lastIndex: -1, notes: [] };
     if (!current) throw new AdminError(409, "the stored document isn't a memory document");
     const next = change(current);
     const content = formatNotes(next.lastIndex, next.notes);
-    if (doc && content === doc.content) return content;
+    if (doc && content === doc.content) return { content, delivered: true };
     try {
       await memoryStore.write({ key: place.key, content, expectedVersion: doc?.version ?? null, signal });
     } catch (err) {
       if (MemoryDocumentConflictError.is(err)) continue;
       throw err;
     }
-    if (place.slot === "person" && place.did) {
-      // The droplet publishes person notes and keeps their history itself.
-      await handOver(place.did, content, 5000);
-    } else {
-      await logVersion({ slot: place.slot, scope: place.label, content, source: `admin:${by}` });
-    }
-    return content;
+    // The droplet publishes person notes and keeps their history itself.
+    const delivered = place.slot === "person" && place.did
+      ? await handOver(place.did, content, 5000)
+      : await logVersion({ slot: place.slot, scope: place.label, content, source: `admin:${by}` });
+    return { content, delivered };
   }
   throw new AdminError(409, "the notes kept changing; try again");
+}
+
+/**
+ * Take one note out of a document, by the index Poe recalls it by. An admin's
+ * remove and a visitor's delete on the settings page both come through here.
+ * For person notes this is the change person__remove_memory makes: the Blob
+ * copy Poe recalls is rewritten, conditional on the version just read, and the
+ * new version goes to the droplet, which keeps its copy, logs the version and
+ * rewrites the public record in Poe's repo.
+ */
+function removeNote(place: Place, by: string, index: number, signal: AbortSignal): Promise<Changed> {
+  return changeNotes(place, by, signal, ({ lastIndex, notes }) => {
+    if (!notes.some((n) => n.index === index)) throw new AdminError(404, `there is no note ${index}`);
+    return { lastIndex, notes: notes.filter((n) => n.index !== index) };
+  });
 }
 
 function noteFor(place: Place, text: string): string {
@@ -192,10 +214,7 @@ export async function runAdminCall(call: AdminCall, signal: AbortSignal): Promis
   }
 
   if (call.action === "remove") {
-    await changeNotes(place, call.by, signal, ({ lastIndex, notes }) => {
-      if (!notes.some((n) => n.index === call.index)) throw new AdminError(404, `there is no note ${call.index}`);
-      return { lastIndex, notes: notes.filter((n) => n.index !== call.index) };
-    });
+    await removeNote(place, call.by, call.index, signal);
     return view(place, signal);
   }
 
@@ -223,6 +242,42 @@ export async function runAdminCall(call: AdminCall, signal: AbortSignal): Promis
   }, { slot: place.slot, scope: place.label, source: `admin:${call.by}` });
   if (!changed) throw new AdminError(404, "that archived note isn't there");
   return view(place, signal);
+}
+
+/** One of a person's own notes, as the settings page on atpota.to shows it. */
+export interface OwnNote {
+  index: number;
+  text: string;
+  /**
+   * The droplet keeps this note out of the public record in Poe's repo
+   * (unpublishableNote: a link, or over 300 graphemes). Poe still recalls it,
+   * so the settings page shows it, marked private: the repo alone is not the
+   * whole of what Poe keeps.
+   */
+  heldBack: boolean;
+}
+
+const ownNote = (note: Note): OwnNote => ({ index: note.index, text: note.text, heldBack: unpublishableNote(note.text) !== null });
+
+/**
+ * Every note Poe keeps about one person, held-back ones included, for that
+ * person to see on the settings page (channels/website.ts). Only for a DID the
+ * website proxy verified from that person's own service-auth token.
+ */
+export async function ownNotes(did: string, signal: AbortSignal): Promise<OwnNote[]> {
+  return (await view(placeOf("person", did), signal)).notes.map(ownNote);
+}
+
+/**
+ * Delete one of a person's own notes, at their request on the settings page:
+ * removeNote, as an admin's remove does, then the notes left. `published` is
+ * whether the droplet took the new version, so the public record is being
+ * rewritten; when it didn't, Poe's next turn with them hands it over again.
+ * Throws AdminError(404) when there is no such note. Only for a verified DID.
+ */
+export async function removeOwnNote(did: string, index: number, signal: AbortSignal): Promise<{ notes: OwnNote[]; published: boolean }> {
+  const { delivered } = await removeNote(placeOf("person", did), did, index, signal);
+  return { notes: await ownNotes(did, signal), published: delivered };
 }
 
 /** Whether a journal note names this person, by DID or by handle. */

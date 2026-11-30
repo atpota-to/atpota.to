@@ -34,10 +34,30 @@ const channel = (await load("channels/website", [
     globalThis.__websiteTestForgets.push(did);
     return globalThis.__websiteTestForget(did);
   }`)}"`],
+  // The settings page's notes go through lib/memory-admin.ts, whose own tests
+  // run it on eve's in-memory store. Here it records what it is asked.
+  ['from "../lib/memory-admin"', `from "${stub(`export class AdminError extends Error {
+    constructor(status, message) { super(message); this.status = status; }
+  }
+  export async function ownNotes(did) {
+    globalThis.__websiteTestNoteCalls.push(["read", did]);
+    return globalThis.__websiteTestOwnNotes(did);
+  }
+  export async function removeOwnNote(did, index) {
+    globalThis.__websiteTestNoteCalls.push(["remove", did, index]);
+    return globalThis.__websiteTestRemoveNote(did, index, AdminError);
+  }`)}"`],
 ])).default;
 const forgets = [];
 globalThis.__websiteTestForgets = forgets;
 globalThis.__websiteTestForget = async () => ({ hadNotes: true, published: true });
+const noteCalls = [];
+globalThis.__websiteTestNoteCalls = noteCalls;
+const OWN_NOTES = [{ index: 0, text: "builds feeds", heldBack: false }, { index: 2, text: "see https://x.example", heldBack: true }];
+const ownNotesAnswer = async () => OWN_NOTES;
+const removeAnswer = async (_did, index) => ({ notes: OWN_NOTES.filter((n) => n.index !== index), published: true });
+globalThis.__websiteTestOwnNotes = ownNotesAnswer;
+globalThis.__websiteTestRemoveNote = removeAnswer;
 const instructions = (await load("instructions/website", [
   ['from "eve/instructions"', `from "${stub(`export const defineDynamic = (definition) => definition;
     export const defineInstructions = (instructions) => instructions;`)}"`],
@@ -567,7 +587,8 @@ test("the channel queues messages, stays private and keeps its own identity", ()
   assert.equal(channel.audience(), "private");
   assert.equal(typeof channel.events["turn.failed"], "function");
   assert.equal(channel.cors, undefined);
-  assert.deepEqual(channel.routes.map((r) => `${r.method} ${r.path}`), ["POST /website/chat", "POST /website/forget"]);
+  assert.deepEqual(channel.routes.map((r) => `${r.method} ${r.path}`),
+    ["POST /website/chat", "POST /website/forget", "POST /website/notes", "POST /website/notes/remove"]);
 });
 
 // ------------------------------------------------- instructions and gates
@@ -786,4 +807,94 @@ test("forget still works with the chat switched off, and answers 502 when the st
     globalThis.__websiteTestForget = async () => ({ hadNotes: true, published: true });
   }
   assert.deepEqual(logged, ["forget failed Error"], "only the error name is logged");
+});
+
+// ------------------------------------------------------------- one note at a time
+
+const notesRoute = channel.routes.find((r) => r.method === "POST" && r.path === "/website/notes");
+const removeRoute = channel.routes.find((r) => r.method === "POST" && r.path === "/website/notes/remove");
+function callRoute(route, path, body, secret = SECRET) {
+  const headers = { "content-type": "application/json" };
+  if (secret !== null) headers["x-atpotato-website-secret"] = secret;
+  return route.handler(new Request(`https://bot.example${path}`, {
+    method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body),
+  }), {});
+}
+const readNotes = (body, secret) => callRoute(notesRoute, "/website/notes", body, secret);
+const removeNote = (body, secret) => callRoute(removeRoute, "/website/notes/remove", body, secret);
+
+test("notes lists every note Poe keeps for the DID the proxy verified, held-back ones marked", async () => {
+  noteCalls.length = 0;
+  const did = "did:plc:abcdefghijklmnopqrstuvwx";
+  const res = await readNotes({ did });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await res.json(), { notes: OWN_NOTES });
+  assert.deepEqual(noteCalls, [["read", did]]);
+});
+
+test("removing a note deletes that one, for that DID, and answers with the notes left", async () => {
+  noteCalls.length = 0;
+  const did = "did:plc:abcdefghijklmnopqrstuvwx";
+  const res = await removeNote({ did, index: 2 });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await res.json(), { notes: [OWN_NOTES[0]], published: true });
+  assert.deepEqual(noteCalls, [["remove", did, 2]]);
+});
+
+test("a note that is already gone is a 404, not a failure", async () => {
+  globalThis.__websiteTestRemoveNote = async (_did, index, AdminError) => { throw new AdminError(404, `there is no note ${index}`); };
+  try {
+    const res = await removeNote({ did: "did:plc:abcdefghijklmnopqrstuvwx", index: 9 });
+    assert.equal(res.status, 404);
+    assert.deepEqual(await res.json(), { error: "no such note" });
+  } finally {
+    globalThis.__websiteTestRemoveNote = removeAnswer;
+  }
+});
+
+test("the note routes refuse a wrong or missing secret, and anything but a DID and a note number", async () => {
+  noteCalls.length = 0;
+  const did = "did:plc:abcdefghijklmnopqrstuvwx";
+  for (const secret of ["wrong", null]) {
+    assert.equal((await readNotes({ did }, secret)).status, 401);
+    assert.equal((await removeNote({ did, index: 0 }, secret)).status, 401);
+  }
+  for (const body of [{}, { did: "dame.is" }, { did, index: 0 }, { did, conversationId }, "not json", [did]]) {
+    assert.equal((await readNotes(body)).status, 400, JSON.stringify(body));
+  }
+  for (const body of [{ did }, { did, index: -1 }, { did, index: 1.5 }, { did, index: "1" }, { did, index: 0, text: "x" },
+    { did: "did:plc:short", index: 0 }, "not json"]) {
+    assert.equal((await removeNote(body)).status, 400, JSON.stringify(body));
+  }
+  assert.deepEqual(noteCalls, [], "nothing reached the store");
+});
+
+test("the note routes work with the chat switched off, and answer 502 when the store fails", async () => {
+  const did = "did:plc:abcdefghijklmnopqrstuvwx";
+  process.env.WEBSITE_CHAT_DISABLED = "1";
+  try {
+    assert.equal((await readNotes({ did })).status, 200);
+    assert.equal((await removeNote({ did, index: 0 })).status, 200);
+  } finally {
+    delete process.env.WEBSITE_CHAT_DISABLED;
+  }
+  const down = async () => { throw new Error("blob down: eve/memory/file/memscope1_secret"); };
+  globalThis.__websiteTestOwnNotes = down;
+  globalThis.__websiteTestRemoveNote = down;
+  const logged = [];
+  const original = console.error;
+  console.error = (...args) => logged.push(args.join(" "));
+  try {
+    for (const res of [await readNotes({ did }), await removeNote({ did, index: 0 })]) {
+      assert.equal(res.status, 502);
+      assert.equal(await res.text(), "");
+    }
+  } finally {
+    console.error = original;
+    globalThis.__websiteTestOwnNotes = ownNotesAnswer;
+    globalThis.__websiteTestRemoveNote = removeAnswer;
+  }
+  assert.deepEqual(logged, ["notes not read Error", "note not removed Error"], "only the error name is logged");
 });
