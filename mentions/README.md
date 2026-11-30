@@ -489,7 +489,12 @@ is "every link must have appeared in a tool result from that turn", and the
 brief's callback contract carries only `{key, threadRoot, text}`. The callback
 was written to accept an optional `links: string[]` in case the agent ever sent
 one. On 2026-09-23 the first real draft arrived with that array populated, so
-the exact rule is in force and the host allowlist is only a fallback.
+the exact rule is in force and the host allowlist is only a fallback. One hole
+stayed open until 2026-11-30: an empty array (a turn that called no tools) also
+fell back to the allowlist, so an invented `https://aturi.to/…` path could pass.
+An empty array is exact now. The agent also keeps the links across the turns of
+one post, so a retry that repeats a correct link from the first attempt is not
+refused for it.
 
 Its first act was to reject a correct answer, which is worth recording. The
 draft ended `…owned by whoever owns bsky.app. …spec: https://atproto.com/specs/nsid`,
@@ -551,8 +556,10 @@ The agent calls back:
 POST <DROPLET_CALLBACK_URL>
 x-atpotato-secret: <shared secret>
 
-{ "key": "<sessionId>:<turnId>", "threadRoot": "at://…", "text": "the draft",
-  "links": ["https://…"] }        // optional, see Known gaps
+{ "key": "<sessionId>:<turnId>", "threadRoot": "at://…", "postUri": "at://…",
+  "attempt": 1, "text": "the draft",
+  "links": ["https://…"],         // the URLs the turn's tools returned
+  "failed": { "code": "…" } }     // only when the turn failed
 ```
 
 `key` is an idempotency key under a UNIQUE constraint. The endpoint answers 2xx
@@ -560,8 +567,24 @@ only **after** the draft is durable, because the agent drops a draft it cannot
 deliver — it logs and moves on rather than failing the turn. A duplicate
 delivery still gets a 200 so the agent stops retrying, and does nothing.
 
+Every turn ends in a callback, so silence and failure are told apart:
+
+- **An empty `text`** is Poe choosing to stay quiet (the prompt asks for nothing
+  when a post holds no question). It settles as `declined` with gate `silence`
+  and nothing is posted. Before 2026-11-30 the agent sent nothing for a silence,
+  so the row sat in `sent_to_agent` and was re-run as if lost.
+- **`failed`** means the turn failed (a model call, a tool, the runtime). It is
+  kept in `rejections` with direction `agent` and gate `turn_failed`, and the row
+  is made due at the next reconcile sweep (every `RECONCILE_MS`, 2 minutes)
+  instead of after the stuck window. On the last allowed attempt it fails at
+  once, with the code, rather than becoming an unexplained `no_draft`.
+- **`links`** is exact when present, even empty: a link in the draft that no tool
+  returned is refused as `unsourced_link`. Only a callback with no `links` at all
+  falls back to the host allowlist.
+
 Because delivery cannot be assumed, `src/reconcile.js` re-dispatches anything
-sitting in `sent_to_agent` for more than 5 minutes, twice, then fails it loudly.
+sitting in `sent_to_agent` for more than `RECONCILE_STUCK_MIN` (20 minutes), up
+to `RECONCILE_MAX_RETRIES` (2) attempts in all, then fails it loudly.
 A turn whose post has aged well past the staleness window is not retried at all —
 replying to a two-hour-old question reads as a bot waking up, not as an answer.
 

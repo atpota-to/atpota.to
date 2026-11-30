@@ -94,7 +94,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS rejections (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     queue_id    INTEGER REFERENCES queue(id),
-    direction   TEXT NOT NULL,             -- inbound | outbound
+    direction   TEXT NOT NULL,             -- inbound | outbound | agent (a turn that failed)
     gate        TEXT NOT NULL,
     detail      TEXT,
     subject     TEXT,                      -- the post text (inbound) or draft (outbound)
@@ -497,6 +497,19 @@ export function rearmForRetry(id) {
            status = 'sent_to_agent', sent_at = ?, draft_retries = draft_retries + 1
      WHERE id = ?
   `).run(nowIso(), id);
+}
+
+/**
+ * Make a row that is waiting on the agent due at the next reconcile sweep.
+ *
+ * reconcile.js re-dispatches `sent_to_agent` rows whose `sent_at` is older than
+ * the stuck window. When the agent reports that a turn failed, waiting out that
+ * window helps nobody, so `sent_at` is moved back past it. The sweep then
+ * applies its usual checks (nap, staleness, live approvals, attempt cap).
+ */
+export function makeDueForRetry(id, stuckMin) {
+  const due = new Date(Date.now() - stuckMin * 60000 - 1000).toISOString();
+  db.prepare(`UPDATE queue SET sent_at = ? WHERE id = ? AND status = 'sent_to_agent'`).run(due, id);
 }
 
 /** Claim the draft key for a queue row. False if some other row already holds

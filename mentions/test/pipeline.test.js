@@ -42,7 +42,7 @@ before(async () => {
 after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} });
 
 function freshStats() {
-  return { matched: 0, duplicates: 0, self: 0, gated: 0, passed: 0, byGate: {}, dispatched: 0, dispatchErrors: 0, drafts: 0, callbackDuplicates: 0, callbackInvalid: 0, callbackUnauthorized: 0, callbackOrphans: 0, reconcileRetried: 0, reconcileAbandoned: 0, reconcileStale: 0 };
+  return { matched: 0, duplicates: 0, self: 0, gated: 0, passed: 0, byGate: {}, dispatched: 0, dispatchErrors: 0, drafts: 0, silences: 0, turnsFailed: 0, callbackDuplicates: 0, callbackInvalid: 0, callbackUnauthorized: 0, callbackOrphans: 0, reconcileRetried: 0, reconcileAbandoned: 0, reconcileStale: 0 };
 }
 
 function makeMatch(over = {}) {
@@ -218,6 +218,7 @@ test('callback validation refuses malformed payloads', () => {
     [{ key: 'k', threadRoot: 'https://not-at-uri' }, 'threadRoot must be an at:// URI'],
     [{ key: 'k', threadRoot: 'at://x', postUri: 'at://did:plc:a/app.bsky.feed.post/new', attempt: 1, text: 42 }, 'text must be a string'],
     [{ key: 'k', threadRoot: 'at://x', postUri: 'at://did:plc:a/app.bsky.feed.post/new', attempt: 1, text: 'ok', links: 'nope' }, 'links, if present, must be an array of strings'],
+    [{ key: 'k', threadRoot: 'at://x', postUri: 'at://did:plc:a/app.bsky.feed.post/new', attempt: 1, text: '', failed: 'yes' }, 'failed, if present, must be an object'],
   ];
   for (const [body, detail] of bad) {
     const r = callback.validateCallback(body);
@@ -268,6 +269,80 @@ test('a callback delivered twice with the same key is applied once', async () =>
   } finally {
     fs.rmSync(KILL, { force: true });
   }
+});
+
+/** Start the callback server, run `fn(post)` against it, and close it. */
+async function withCallbackServer(stats, fn) {
+  const server = callback.startCallbackServer({ stats });
+  await new Promise((r) => server.once('listening', r));
+  const port = server.address().port;
+  const post = async (body) => {
+    const res = await fetch(`http://127.0.0.1:${port}/`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-atpotato-secret': 'test-secret' },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json() };
+  };
+  try { await fn(post); } finally { await new Promise((r) => server.close(r)); }
+}
+
+test('an empty draft is Poe staying quiet: settled as declined, never re-run', async () => {
+  const stats = freshStats();
+  await pipeline.processMatch(makeMatch({ rkey: '3mvsQUIET00001' }), stats);
+  const row = db.db.prepare('SELECT * FROM queue WHERE rkey = ?').get('3mvsQUIET00001');
+  db.setStatus(row.id, 'sent_to_agent', { sent_at: db.nowIso(), attempts: 1 });
+
+  await withCallbackServer(stats, async (post) => {
+    const res = await post({ key: 'quiet:1', threadRoot: row.thread_root, postUri: row.uri, attempt: 1, text: '  ', links: [] });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.declined, true);
+  });
+
+  const after = db.getQueueRow(row.id);
+  assert.equal(after.status, 'declined');
+  assert.equal(after.gate, 'silence');
+  assert.ok(after.settled_at);
+  assert.equal(stats.silences, 1);
+  assert.equal(stats.drafts, 0, 'a silence is not a draft to post');
+  // reconcile only picks up sent_to_agent rows, so this one is never re-run.
+  const later = new Date(Date.now() + 60 * 60000).toISOString();
+  assert.equal(db.stuckRows(later, 5, later).some((r) => r.id === row.id), false);
+});
+
+test('a failed turn is retried at the next sweep, and the last attempt fails with its reason', async () => {
+  const stats = freshStats();
+  await pipeline.processMatch(makeMatch({ rkey: '3mvsFAILED0001' }), stats);
+  const row = db.db.prepare('SELECT * FROM queue WHERE rkey = ?').get('3mvsFAILED0001');
+  db.setStatus(row.id, 'sent_to_agent', { sent_at: db.nowIso(), attempts: 1 });
+  const stuckCutoff = () => new Date(Date.now() - config.reconcileStuckMin * 60000).toISOString();
+  assert.equal(db.stuckRows(stuckCutoff(), config.reconcileMaxRetries).some((r) => r.id === row.id), false,
+    'just dispatched, so not stuck yet');
+
+  await withCallbackServer(stats, async (post) => {
+    const first = await post({ key: 'fail:1', threadRoot: row.thread_root, postUri: row.uri, attempt: 1, text: '', links: [], failed: { code: 'MODEL_CALL_FAILED' } });
+    assert.equal(first.status, 200);
+    assert.equal(first.body.failed, true);
+    const due = db.getQueueRow(row.id);
+    assert.equal(due.status, 'sent_to_agent');
+    assert.equal(due.draft_key, null, 'a failure claims no key, so the retry can');
+    assert.equal(db.stuckRows(stuckCutoff(), config.reconcileMaxRetries).some((r) => r.id === row.id), true,
+      'due at the next sweep, not in 20 minutes');
+
+    // The retry fails too, on the last allowed attempt.
+    db.setStatus(row.id, 'sent_to_agent', { sent_at: db.nowIso(), attempts: config.reconcileMaxRetries });
+    const last = await post({ key: 'fail:2', threadRoot: row.thread_root, postUri: row.uri, attempt: config.reconcileMaxRetries, text: '', links: [], failed: { code: 'MODEL_CALL_FAILED' } });
+    assert.equal(last.status, 200);
+  });
+
+  const after = db.getQueueRow(row.id);
+  assert.equal(after.status, 'failed');
+  assert.equal(after.gate, 'turn_failed');
+  assert.match(after.gate_detail, /MODEL_CALL_FAILED/);
+  assert.equal(stats.turnsFailed, 2);
+  const logged = db.db.prepare("SELECT * FROM rejections WHERE queue_id = ? AND direction = 'agent'").all(row.id);
+  assert.equal(logged.length, 2);
+  assert.equal(logged[0].gate, 'turn_failed');
 });
 
 test('a callback for an unknown thread is accepted and dropped, not posted', async () => {
