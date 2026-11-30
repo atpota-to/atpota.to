@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as api from '../api/weather-almanac.js';
+import { isReservedDomain } from '../server/supabase-public.js';
 import { CACHE, createAlmanacHandlers, HEATMAP_MS, LIVE_SINCE, readDiversity, readRecords, timeZone, toHeatmap, toNewApps, toNormal, toToday, WARMUP_MS } from '../server/weather-almanac.js';
 
 // /api/weather-almanac against a scripted Supabase.
@@ -78,6 +79,14 @@ describe('weather almanac', () => {
     // just after the warm-up, an app first heard during it is not "new"
     expect(toNewApps(firstDay, Date.parse('2026-10-27T16:50:00Z') + WARMUP_MS / 7)!.apps).toEqual([]);
     expect(toNewApps({ heard: 1, apps: [] }, NOW)).toMatchObject({ warmingUp: true, readyAt: null });
+  });
+
+  it("doesn't call a name nobody can own a new app", () => {
+    const seen = (domain: string) => ({ domain, firstSeen: '2026-11-03T16:00:00+00:00', creates: 1, collections: [] });
+    const body = { historyStart: '2026-10-20T16:50:00+00:00', heard: 9, apps: ['example.invalid', 'cartest.test', 'example.com', 'my.localhost', 'printer.local', 'mu.social', 'testing.dev', 'invalid.app'].map(seen) };
+    expect(toNewApps(body, NOW)!.apps.map((a) => a.domain)).toEqual(['mu.social', 'testing.dev', 'invalid.app']);
+    for (const d of ['example.invalid', 'streamoverlay.invalid', 'nsid.test', 'a.example', 'example.com', 'EXAMPLE.ORG', 'x.internal']) expect(isReservedDomain(d)).toBe(true);
+    for (const d of ['example.social', 'test.com', 'atpota.to', 'invalid.app', 'local.dev']) expect(isReservedDomain(d)).toBe(false);
   });
 
   it('says how many accounts wrote each new app, from its hour sketches merged, and none when it has no sketch yet', async () => {
