@@ -361,3 +361,57 @@
 .admin-check {
   white-space: nowrap;
 }
+
+/* ---------- what poe didn't say ---------- */
+
+.admin-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.admin-filter {
+  display: grid;
+  flex: 1 1 180px;
+  gap: 4px;
+  min-width: 0;
+}
+
+.admin-filter__label {
+  font-weight: 700;
+}
+
+.admin-outcome {
+  display: grid;
+  gap: 8px;
+}
+
+.admin-clip {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+}
+
+.admin-clip__label {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.admin-clip__text {
+  margin: 0;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* What Poe wrote sits under what it was asked, marked like a reply. */
+.admin-outcome__draft .admin-clip__text {
+  padding-left: 12px;
+  border-left: 3px solid var(--line-strong);
+}
+
+.admin-verdict[aria-pressed='true'] {
+  border-color: var(--leaf);
+  background: var(--leaf-tint);
+}

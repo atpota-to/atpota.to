@@ -1199,10 +1199,58 @@ read and write each slot, in which arena, is one table,
   journals' last month.
 - **The admin API** (`src/admin.js`, `/admin/` on the callback server): the
   website's admin page (`website/server/admin.ts`) reads state, guidance,
-  people and the backup log, changes guidance, and naps or wakes Poe. Every
+  people (with the handle each last mentioned Poe with, from the queue) and the
+  backup log, changes guidance, naps or wakes Poe, and reads and labels what Poe
+  didn't say (below). Every
   request needs `ADMIN_SHARED_SECRET` (never `DROPLET_SHARED_SECRET`; unset, it
   answers 503) and `x-atpotato-admin-did` naming an `ADMIN_DIDS` admin or Poe.
-  Memory itself is edited through the agent's `/admin/memory`.
+  Memory itself is edited through the agent's `/admin/memory`. Every route rides
+  nginx's `location ^~ /admin/` block, so a new one needs nothing in nginx; the
+  website's proxy lists each view and target it passes on, so a new one goes there.
+
+### What Poe didn't say, on the admin page
+
+Everything `npm run review` and `npm run weather` show over SSH about what Poe
+didn't say is on the admin page's "what poe didn't say" tab, where an admin can
+tap whether it was right. Five kinds, each one query in `src/admin.js`
+(`OUTCOME_SQL`), with what stopped it as its `gate`:
+
+| kind | rows | gate |
+| --- | --- | --- |
+| `gated` | mentions an inbound gate dropped (`queue`, `gated_out`) | the gate |
+| `refused` | drafts an outbound gate refused (`rejections`, outbound), each draft its own row, with what happened after | the gate |
+| `declined` | drafts that chose not to answer (`queue`, `declined`) | `non_answer` |
+| `fallback` | the fixed "ask me again" replies (`FALLBACK_REPLIES`) sent after a rewrite was refused too | the gate that refused the rewrite |
+| `weather` | weather moments `skipped`, `held`, `rejected` or `expired` (`weather_post`) | the gate, or the status when there wasn't one |
+
+Bench samples (`voice-sample`) are left out. A mention shows its author's
+handle, or, when it has none (a Jetstream match a gate dropped before it was
+dispatched, which is when a handle is looked up), the handle that account last
+mentioned Poe with. Nothing here asks the network.
+
+- `GET /admin/outcomes?days=7&kind=&gate=&limit=100`: the rows in the last
+  `days` (1 to 90), newest first, at most `limit` (up to 300), of one kind or
+  all, by one gate or any; each with every admin's label on it. `counts` has
+  every kind's rows by gate over the whole window, whatever the filters, and
+  `total` how many match them.
+- `POST /admin/label` `{ kind, refId, verdict, note? }`: an admin's verdict.
+  `should_have_answered` or `good_call` for the four mention kinds,
+  `should_have_posted` or `good_skip` for weather; `null` takes theirs off.
+  One label per admin per row (`review_label`, keyed on `kind`, `ref_id`,
+  `by_did`, in `src/db.js`), so tapping another verdict changes it. A row that
+  doesn't exist is a 404.
+
+`npm run -s export-labels` turns the labelled rows into eval cases, as JSON on
+stdout (`-s` keeps npm's banner off it), or into a file given as
+`npm run export-labels -- ~/labels.json`, with `--kind`, `--verdict` and
+`--since` to narrow it. **These are people's real posts and the repo is
+public.** Every case is marked `needsParaphrase: true` and carries a warning;
+rewrite its text in your own words, keeping what made it hard, before it goes
+anywhere near a fixture, and drop the marker only then. So the tool writes
+nothing by default, refuses a path inside the checkout, and leaves out who said
+it (no DID, handle or link: `source` names the row, for `npm run review`).
+People on the denylist are left out too, since they asked to be left alone,
+unless `--include-denylisted`.
 
 ## nginx
 

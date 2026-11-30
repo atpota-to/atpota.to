@@ -58,13 +58,17 @@
                     <button type="button" class="admin-tab" data-tab="guidance" aria-pressed="false">guidance</button>
                     <button type="button" class="admin-tab" data-tab="people" aria-pressed="false">people</button>
                     <button type="button" class="admin-tab" data-tab="replies" aria-pressed="false">recent replies</button>
+                    <button type="button" class="admin-tab" data-tab="outcomes" aria-pressed="false">what poe didn't say</button>
                     <button type="button" class="admin-tab" data-tab="digest" aria-pressed="false">digest</button>
                 </nav>
 
+                <!-- Each tab shows the section with the same name. Most fill from the overview; the
+                     ones in lazyPanels (src/scripts/admin.ts) load their own the first time they open. -->
                 <section class="admin-panel" data-panel="memory" aria-label="memory"></section>
                 <section class="admin-panel" data-panel="guidance" aria-label="guidance" hidden></section>
                 <section class="admin-panel" data-panel="people" aria-label="people" hidden></section>
                 <section class="admin-panel" data-panel="replies" aria-label="recent replies" hidden></section>
+                <section class="admin-panel" data-panel="outcomes" aria-label="what poe didn't say" hidden></section>
                 <section class="admin-panel" data-panel="digest" aria-label="digest" hidden></section>
                 <p class="admin-status admin-status--page" role="status" data-admin-status></p>
             </div>
