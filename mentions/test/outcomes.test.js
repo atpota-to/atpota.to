@@ -41,9 +41,9 @@ function rejection(direction, gate, subject, at = IN_WEEK) {
   db.db.prepare('INSERT INTO rejections (queue_id, direction, gate, detail, subject, rejected_at) VALUES (NULL, ?, ?, NULL, ?, ?)')
     .run(direction, gate, subject, at);
 }
-function weather(kind, status, at = IN_WEEK) {
-  db.db.prepare(`INSERT INTO weather_post (kind, subject, facts, status, created_at, updated_at) VALUES (?, ?, '{}', ?, ?, ?)`)
-    .run(kind, `${kind}-${++n}`, status, at, at);
+function weather(kind, status, code = null, at = IN_WEEK) {
+  db.db.prepare(`INSERT INTO weather_post (kind, subject, facts, status, skip_code, created_at, updated_at) VALUES (?, ?, '{}', ?, ?, ?, ?)`)
+    .run(kind, `${kind}-${++n}`, status, code, at, at);
 }
 
 test('a week of outcomes: answers, silences, refusals, weather, proposals, the dispatch and the voice', () => {
@@ -66,7 +66,7 @@ test('a week of outcomes: answers, silences, refusals, weather, proposals, the d
   rejection('outbound', 'unsourced_link', 'last week', WEEK_BEFORE);
 
   weather('storm', 'posted');
-  weather('unusual', 'skipped');
+  weather('unusual', 'skipped', 'one_account');
   weather('unusual', 'skipped');
   weather('mixed', 'held');
   weather('daily', 'failed'); // the agent never took it: not an ask
@@ -97,8 +97,9 @@ test('a week of outcomes: answers, silences, refusals, weather, proposals, the d
   assert.deepEqual(o.outbound, [{ key: 'length_graphemes', n: 1 }, { key: 'unsourced_link', n: 1 }]);
   assert.equal(o.refusedExamples.length, 2);
   assert.ok(o.refusedExamples.every((e) => e.text.length <= 90), 'drafts are cut short');
-  assert.deepEqual({ ...o.weather, skippedByKind: undefined },
-    { asked: 4, posted: 1, skipped: 2, held: 1, rejected: 0, expired: 0, skippedByKind: undefined });
+  assert.deepEqual({ ...o.weather, skippedWhy: undefined },
+    { asked: 4, posted: 1, skipped: 2, held: 1, rejected: 0, expired: 0, skippedWhy: undefined });
+  assert.deepEqual(o.weather.skippedWhy, [{ key: 'no code', n: 1 }, { key: 'one_account', n: 1 }]);
   assert.deepEqual(o.proposals, { proposed: 3, posted: 1, declined: 1, failed: 0 });
   assert.deepEqual(o.dispatch, [{ id: 'dd-2026-11-23', title: 'spaces, labels and a cow', status: 'published', edits: 2 }]);
   assert.equal(o.voice.n, 7, 'the fallback is not counted as Poe\'s voice');
@@ -112,7 +113,7 @@ test('a week of outcomes: answers, silences, refusals, weather, proposals, the d
   assert.match(text, /stayed quiet on 2 on purpose, 1 draft that said nothing, 1 turn that failed/);
   assert.match(text, /5 mentions never reached me: 3 language, 1 per_account_rate, 1 substance/);
   assert.match(text, /the gates refused 2 drafts of mine/);
-  assert.match(text, /weather: asked 4 times, posted 1, skipped 2, held 1 \(skips: 2 unusual\)/);
+  assert.match(text, /weather: asked 4 times, posted 1, skipped 2, held 1 \(skips: 1 no code, 1 one_account\)/);
   assert.match(text, /posts i proposed in DMs: 1 posted, 1 declined, 1 never answered or replaced/);
   assert.match(text, /dispatch "spaces, labels and a cow": 2 rounds of edits \(published\)/);
   assert.match(text, /explained by what it isn't \(x, not y\) 100%/);

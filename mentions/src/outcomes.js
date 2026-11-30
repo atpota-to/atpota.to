@@ -117,9 +117,11 @@ export function outcomesBetween(since, until) {
       out.weather = {
         asked, posted: n('posted'), skipped: n('skipped'), held: n('held'),
         rejected: n('rejected'), expired: n('expired'),
-        skippedByKind: counted(
-          `SELECT kind AS key, COUNT(*) n FROM weather_post WHERE status = 'skipped'
-             AND created_at >= ? AND created_at < ? GROUP BY kind ORDER BY n DESC`, since, until),
+        // Why, by the code Poe gave (gates/weather.js SKIP_CODES); a skip without
+        // one is counted as `no code`.
+        skippedWhy: counted(
+          `SELECT COALESCE(skip_code, 'no code') AS key, COUNT(*) n FROM weather_post WHERE status = 'skipped'
+             AND created_at >= ? AND created_at < ? GROUP BY key ORDER BY n DESC, key`, since, until),
       };
     }
   }
@@ -194,7 +196,7 @@ export function formatOutcomes(o) {
     const parts = [`posted ${w.posted}`, w.skipped && `skipped ${w.skipped}`, w.held && `held ${w.held}`,
       w.rejected && `${w.rejected} refused`, w.expired && `${w.expired} expired`].filter(Boolean);
     lines.push(`- weather: asked ${plural(w.asked, 'time')}, ${parts.join(', ')}` +
-      (w.skippedByKind.length ? ` (skips: ${top(w.skippedByKind)})` : ''));
+      (w.skippedWhy.length ? ` (skips: ${top(w.skippedWhy)})` : ''));
   }
   if (o.proposals) {
     const p = o.proposals;
