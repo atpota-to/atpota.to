@@ -1,0 +1,77 @@
+name: Test
+
+# Runs every package's tests on each pull request, and again on main after a merge.
+#
+# Merging to main deploys the droplet's services (deploy-droplet.yml), and mentions/ is
+# Poe's live reply bot. The droplet runs its own tests before it switches, but by then the
+# change is merged. This is the check that happens first. None of these suites needs the
+# network beyond npm, or any secret.
+#
+# The evals are separate (evals.yml): they make real model calls, so they cost money and
+# run only when someone asks.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # The droplet's three services: no dependencies, node:sqlite and node:test.
+  droplet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [mentions, atmosphere, garden]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test ${{ matrix.service }}
+        working-directory: ${{ matrix.service }}
+        run: npm test
+
+  # Poe, the eve agent. eve needs Node 24.
+  bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: bot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: bot/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: node --test tests/*.test.mjs
+
+  website:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test

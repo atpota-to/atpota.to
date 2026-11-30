@@ -1,0 +1,77 @@
+name: Evals
+
+# Poe's voice and safety evals (bot/evals). Each run is real model turns plus judge
+# calls, so it costs a little and runs only by hand: Actions tab, "Run workflow".
+# Run it before changing AGENT_MODEL, and after a change to the instructions or skills
+# (bot/README.md, "Changing the model").
+#
+# --strict makes a judge score under its threshold fail the run, rather than show as
+# "scored". The full record of each eval is uploaded as an artifact.
+#
+# Needs the AI_GATEWAY_API_KEY secret (a Vercel AI Gateway key). AGENT_MODEL and
+# AGENT_REASONING come from the inputs, so a candidate model can be tried before it is
+# set in the Vercel dashboard. Leave the model blank to use the default in
+# bot/agent/lib/model.ts, which may not be what production runs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: AGENT_MODEL to evaluate (an AI Gateway id, e.g. anthropic/claude-opus-5). Blank = the code's default
+        required: false
+        default: ''
+      reasoning:
+        description: AGENT_REASONING
+        type: choice
+        options: [high, medium, low, 'off']
+        default: high
+      filter:
+        description: Which evals (e.g. "bluesky", or "--tag voice"). Blank = all
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: bot
+    steps:
+      - name: Check for the gateway key
+        env:
+          KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::The AI_GATEWAY_API_KEY secret isn't set, so the evals can't call a model."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: bot/package-lock.json
+      - run: npm ci
+      - name: Run the evals
+        env:
+          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          INPUT_MODEL: ${{ inputs.model }}
+          AGENT_REASONING: ${{ inputs.reasoning }}
+          FILTER: ${{ inputs.filter }}
+        run: |
+          if [ -n "$INPUT_MODEL" ]; then export AGENT_MODEL="$INPUT_MODEL"; fi
+          # FILTER is split into words on purpose, so "--tag voice" works.
+          npx eve eval --strict --junit .eve/junit.xml $FILTER
+      - name: Keep the record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evals
+          path: |
+            bot/.eve/evals/
+            bot/.eve/junit.xml
+          if-no-files-found: ignore

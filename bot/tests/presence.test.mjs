@@ -43,7 +43,8 @@ const ISSUES = [
   issue("3myasnk4bzk22", { title: "attie sites, spaces near beta, and a brand new cow" }),
   issue("3older", { publishedAt: "2026-10-12T19:00:00Z", path: "older-issue/" }),
   issue("3guide", { site: `at://${lib.ATPOTATO_DID}/site.standard.publication/3lrdzen52y223` }),
-  issue("3future", { publishedAt: "2026-10-26T19:00:00Z" }),
+  // Far enough ahead that it stays in the future whatever day the tests run.
+  issue("3future", { publishedAt: "2999-01-01T00:00:00Z" }),
   issue("3untitled", { title: "  " }),
 ];
 const POSTS = [

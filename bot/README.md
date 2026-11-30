@@ -99,6 +99,27 @@ channel uses and send it through the local chat, so they never call the
 droplet. They cannot see the droplet's post-processing or anything gated on the
 bluesky channel itself, such as person memory.
 
+In CI the evals run only by hand, from the Actions tab ("Evals", `.github/workflows/evals.yml`),
+with `--strict` so a low judge score fails the run. They need the `AI_GATEWAY_API_KEY`
+repository secret. The unit tests and typecheck run on every pull request (`test.yml`).
+
+### Changing the model
+
+`AGENT_MODEL` is set in the Vercel dashboard and goes live on the next deploy, with
+nothing in between to check it. Voice is not portable between models, and neither is
+tool calling. Before switching:
+
+1. Run the Evals workflow with the candidate in its `model` input. Every eval should pass
+   under `--strict`.
+2. Draft real replies with the candidate through the real outbound gates, with nothing
+   posted: on the droplet, `node --env-file=.env src/tools/sample.js questions.json` in
+   `mentions/`, with `AGENT_URL` pointing at a deployment that runs the candidate
+   (`src/tools/sample.js` says what it costs).
+3. Count the habits in those drafts with `measure-voice` (above), and compare them with
+   the current model's rates.
+4. Check that the gateway tags the candidate `vision` if Poe should keep seeing images
+   (`agent/lib/model.ts`).
+
 ### Test the real Bluesky route (optional)
 
 To send a fake mention through `POST /bluesky/mention` exactly as the droplet
