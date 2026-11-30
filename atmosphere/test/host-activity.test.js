@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ActivityDay, ALL_INDEPENDENT, createHostActivity, didKey, HostDirectory, hostsToRead, readDirectory, readHostAccounts } from '../src/host-activity.js';
+import { ActivityDay, ALL_INDEPENDENT, createHostActivity, didKey, HostDirectory, hostsToRead, Journal, readDirectory, readHostAccounts, save, WRITE_CHUNK } from '../src/host-activity.js';
 import { registerOf } from '../src/hll.js';
 import { toBytea } from '../src/rollup.js';
 
@@ -51,6 +51,65 @@ test('the directory places, moves and forgets accounts, and survives a round tri
   // no DID in what's saved
   assert.equal(JSON.stringify(d).includes('did:plc'), false);
   assert.equal(HostDirectory.fromJSON({ nope: true }), null);
+});
+
+test('the journal carries the changes made during a read over to the new directory, however many', () => {
+  const old = new HostDirectory();
+  old.place('did:plc:stays', 'eurosky.social');
+  old.place('did:plc:leaves', 'eurosky.social');
+  old.journal = new Journal(old.hosts, 2);
+  // while the hosts are read again: one arrives on a host the old directory hadn't met, one leaves, and a crowd passes through Bluesky's
+  old.place('did:plc:arrives', 'northsky.social');
+  old.place('did:plc:leaves', null);
+  for (let i = 0; i < 5000; i++) old.place(`did:plc:bsky${i}`, null);
+  old.place('did:plc:hops', 'blacksky.app');
+  old.place('did:plc:hops', 'northsky.social');
+  assert.equal(old.journal.length, 5004);
+  assert.ok(old.journal.keys.length >= 5004 && old.journal.keys instanceof Float64Array, 'it grew, as typed arrays');
+  // the hosts' own lists, read a moment too early: they still have the one that left, and not the ones that came
+  const fresh = new HostDirectory();
+  fresh.place('did:plc:stays', 'eurosky.social');
+  fresh.place('did:plc:leaves', 'eurosky.social');
+  fresh.place('did:plc:bsky7', 'eurosky.social');
+  fresh.replay(old.journal);
+  assert.equal(fresh.hostOf('did:plc:stays'), 'eurosky.social');
+  assert.equal(fresh.hostOf('did:plc:leaves'), null);
+  assert.equal(fresh.hostOf('did:plc:bsky7'), null);
+  assert.equal(fresh.hostOf('did:plc:arrives'), 'northsky.social');
+  assert.equal(fresh.hostOf('did:plc:hops'), 'northsky.social');
+  assert.equal(fresh.size, 3);
+});
+
+test('the directory is written a piece at a time, as the same JSON as all at once', () => {
+  const d = new HostDirectory();
+  for (let i = 0; i < 2503; i++) d.place(`did:plc:w${i}`, `host${i % 7}.example.com`);
+  d.place('did:plc:w3', null);
+  d.readAt = NOON;
+  for (const chunk of [1, 100, 2502, 2503, WRITE_CHUNK]) {
+    const pieces = [];
+    d.write((text) => pieces.push(text), chunk);
+    assert.equal(pieces.join(''), JSON.stringify(d), `in pieces of ${chunk}`);
+  }
+  // an empty one, and one never read from the hosts
+  const none = new HostDirectory();
+  const pieces = [];
+  none.write((text) => pieces.push(text));
+  assert.equal(pieces.join(''), JSON.stringify(none));
+  assert.deepEqual(JSON.parse(pieces.join('')), { readAt: null, hosts: [], keys: [], at: [] });
+
+  // saved through a temporary file, and read back whole
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'host-directory-')), 'host-directory.json');
+  save(file, d);
+  assert.equal(fs.readFileSync(file, 'utf8'), JSON.stringify(d));
+  assert.equal(fs.existsSync(`${file}.tmp`), false);
+  const back = HostDirectory.fromJSON(JSON.parse(fs.readFileSync(file, 'utf8')));
+  assert.equal(back.size, 2502);
+  assert.equal(back.hostOf('did:plc:w10'), 'host3.example.com');
+  assert.equal(back.hostOf('did:plc:w3'), null);
+  // a folder that isn't there: said, not thrown
+  const said = [];
+  save(path.join(os.tmpdir(), 'no-such-folder-for-the-directory', 'x.json'), d, { warn: (m) => said.push(m) });
+  assert.deepEqual(said, ['could not save the host directory']);
 });
 
 test('reads every page of a host\'s accounts, skipping deactivated ones, and stops at a failure', async () => {

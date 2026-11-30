@@ -14,6 +14,13 @@
 // thousand chance. It's saved to disk (HOST_DIRECTORY_FILE) after each read,
 // so a restart doesn't wait for the next one.
 //
+// A read is the station's biggest moment for memory: the old directory and the new one, the
+// changes made meanwhile, and the file being written. With 470,000 accounts and a restart's
+// catch-up through the PLC log going on beside it, that was 131 MB of heap and 253 MB in all
+// in a process holding nothing else (2026-11-30; the unit allows 160 and 256). So the
+// changes are kept in typed arrays (Journal) and the file is written a piece at a time
+// (HostDirectory.write): 95 MB and 197 MB for the same read.
+//
 // Each commit by an account in the directory goes into its host's HyperLogLog sketch for
 // the UTC day (hll.js), and into one for every independent host together ('*'). After
 // each host census (every 10 minutes) today's sketches are written to
@@ -50,6 +57,41 @@ export function didKey(did) {
   return h.readUInt32BE(0) * 2 ** 21 + (h.readUInt32BE(4) >>> 11);
 }
 
+/**
+ * The changes made to a directory while a new one is being read, to carry over into it: each
+ * a key and where it went (an index into that directory's hosts, or -1 for "taken out"), in
+ * two typed arrays that double as they fill. 12 bytes a change, off the heap, where an
+ * array of [key, host] pairs took about 70 on it: a restart's catch-up through the PLC log
+ * can put 400,000 changes through while a read is going on, which was 30 MB of the station's
+ * 160.
+ */
+export class Journal {
+  constructor(hosts, room = 1024) {
+    /** The hosts the indexes are into: the directory's own list, which only grows. */
+    this.hosts = hosts;
+    this.keys = new Float64Array(room);
+    this.hostAt = new Int32Array(room);
+    this.length = 0;
+  }
+
+  push(key, hostAt) {
+    if (this.length === this.keys.length) {
+      const keys = new Float64Array(this.length * 2);
+      const hostAt = new Int32Array(this.length * 2);
+      keys.set(this.keys);
+      hostAt.set(this.hostAt);
+      this.keys = keys;
+      this.hostAt = hostAt;
+    }
+    this.keys[this.length] = key;
+    this.hostAt[this.length] = hostAt;
+    this.length++;
+  }
+}
+
+/** How many accounts go into each piece of the directory's file as it's written (HostDirectory.write). */
+export const WRITE_CHUNK = 20_000;
+
 /** Which independent host each account lives on, by didKey. */
 export class HostDirectory {
   constructor() {
@@ -59,7 +101,7 @@ export class HostDirectory {
     this.accounts = new Map();
     /** When it was last read from the hosts themselves (ms), or null. */
     this.readAt = null;
-    /** While a new directory is being read: the changes to carry over into it. */
+    /** While a new directory is being read: the changes to carry over into it (a Journal). */
     this.journal = null;
   }
 
@@ -80,9 +122,10 @@ export class HostDirectory {
   /** Puts an account on a host, or with host null, takes it out (it moved to Bluesky, or away). */
   place(did, host) {
     const key = didKey(did);
-    if (host === null) this.accounts.delete(key);
-    else this.accounts.set(key, this.indexOf(host));
-    this.journal?.push([key, host]);
+    const at = host === null ? -1 : this.indexOf(host);
+    if (at < 0) this.accounts.delete(key);
+    else this.accounts.set(key, at);
+    this.journal?.push(key, at);
   }
 
   /** The independent host an account lives on, or null for Bluesky's (or not known). */
@@ -91,12 +134,39 @@ export class HostDirectory {
     return i === undefined ? null : this.hosts[i];
   }
 
-  /** Carries over the changes made to `older` while this one was being read. */
+  /** Carries over the changes made to the older directory (its Journal) while this one was being read. */
   replay(journal) {
-    for (const [key, host] of journal) {
-      if (host === null) this.accounts.delete(key);
-      else this.accounts.set(key, this.indexOf(host));
+    for (let i = 0; i < journal.length; i++) {
+      const at = journal.hostAt[i];
+      if (at < 0) this.accounts.delete(journal.keys[i]);
+      else this.accounts.set(journal.keys[i], this.indexOf(journal.hosts[at]));
     }
+  }
+
+  /**
+   * The directory as JSON, the text JSON.stringify(this) would give, handed to `emit` a piece
+   * at a time: WRITE_CHUNK accounts in each. Whole, it's two arrays of every account and a
+   * 10 MB string on the heap at once, on top of the two directories a read already holds.
+   */
+  write(emit, chunk = WRITE_CHUNK) {
+    emit(`{"readAt":${JSON.stringify(this.readAt)},"hosts":${JSON.stringify(this.hosts)},"keys":[`);
+    for (const [name, pick] of [['keys', 0], ['at', 1]]) {
+      if (name === 'at') emit('],"at":[');
+      let piece = [];
+      let first = true;
+      const flush = () => {
+        if (!piece.length) return;
+        emit((first ? '' : ',') + piece.join(','));
+        first = false;
+        piece = [];
+      };
+      for (const entry of this.accounts) {
+        piece.push(entry[pick]);
+        if (piece.length >= chunk) flush();
+      }
+      flush();
+    }
+    emit(']}');
   }
 
   toJSON() {
@@ -258,7 +328,7 @@ export function createHostActivity({ upsert, getAll, log, file = null, fetchImpl
 
   async function startReading(census) {
     const old = directory;
-    old.journal = [];
+    old.journal = new Journal(old.hosts);
     try {
       const fresh = await read({ fetchImpl, census, now, log });
       fresh.replay(old.journal);
@@ -329,12 +399,25 @@ function load(file, log) {
   }
 }
 
-function save(file, d, log) {
+/** Writes the directory beside its file, a piece at a time, then moves it into place. */
+export function save(file, d, log) {
   if (!file) return;
+  let fd = null;
   try {
-    fs.writeFileSync(`${file}.tmp`, JSON.stringify(d));
+    fd = fs.openSync(`${file}.tmp`, 'w');
+    d.write((text) => fs.writeSync(fd, text));
+    fs.closeSync(fd);
+    fd = null;
     fs.renameSync(`${file}.tmp`, file);
   } catch (err) {
     log?.warn('could not save the host directory', { err: err?.message ?? String(err) });
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // already reported
+      }
+    }
   }
 }
