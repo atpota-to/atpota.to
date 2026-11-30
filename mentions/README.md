@@ -1158,7 +1158,15 @@ read and write each slot, in which arena, is one table,
   `/memory/snapshot`, which also moved the old dispatch-notes slot into guidance.
 - **The weekly digest** (`src/memory-digest.js`): at `MEMORY_DIGEST_DAY` and
   `MEMORY_DIGEST_HOUR_UTC` (Sunday 18:00 UTC by default), a DM to the first
-  `ADMIN_DIDS` operator saying what Poe remembered and forgot that week.
+  `ADMIN_DIDS` operator saying what Poe remembered and forgot that week, and
+  how its week went (`src/outcomes.js`): replies posted and how many were the
+  fixed fallback, deliberate silences and failed turns, mentions the inbound
+  gates dropped and drafts the outbound gates refused (by gate, with two of
+  Poe's refused drafts cut to 90 characters), weather moments asked, posted and
+  skipped, posts proposed in DMs and how they were answered, rounds of edits per
+  dispatch issue, the voice habits (`src/voice-tells.js`) common in that week's
+  replies against the week before, and any arena whose guidance is near or past
+  the 40-item cap. None of it is shown to the model.
   `MEMORY_DIGEST=off` stops it. The same tick prunes the log daily and, on the
   first three days of a month, asks the agent's `/memory/rollup` to sum up the
   journals' last month.
