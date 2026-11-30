@@ -174,6 +174,30 @@ describe('weather almanac', () => {
     expect(toHeatmap({ seconds: 1, cells: [{ dow: 1, hour: 24, seconds: 1, posts: 1, creates: 1 }] })!.cells).toEqual([]);
   });
 
+  it('compares the last hour by steady counts once every window has one, so a burst is not a busy hour', () => {
+    // podping.at's 3.6 million records in one minute of the last hour, and a burst in one of the weeks before
+    const now = { ...SUMS, creates: 5_200_000, steady: 1_640_000 };
+    const days = { ...SUMS, creates: 9_700_000, steady: '9700000', windows: 6 };
+    const weeks = { ...SUMS, creates: 16_500_000, steady: 13_000_000, windows: 8 };
+    const n = toNormal({ historyStart: '2026-10-20T16:50:00Z', now, days, weeks })!;
+    expect(n.now).toEqual({ ...SUMS, creates: 1_640_000, raw: 5_200_000 });
+    expect(n.days).toEqual({ ...SUMS, creates: 9_700_000, raw: 9_700_000, windows: 6 });
+    expect(n.weeks).toEqual({ ...SUMS, creates: 13_000_000, raw: 16_500_000, windows: 8 });
+    // the function from before atmosphere_normal_steady.sql, or a window without one: every record, as before
+    const { steady, ...oldWeeks } = weeks;
+    expect(toNormal({ now, days, weeks: oldWeeks })!.now).toEqual({ ...SUMS, creates: 5_200_000 });
+    expect(toNormal({ now, days, weeks: { ...weeks, steady: 20_000_000 } })!.weeks.creates).toBe(16_500_000);
+    expect(toNormal({ now: SUMS, days: { ...SUMS, windows: 6 }, weeks: { ...SUMS, windows: 2 } })).toEqual({ historyStart: null, now: SUMS, days: { ...SUMS, windows: 6 }, weeks: { ...SUMS, windows: 2 } });
+  });
+
+  it('answers the steady comparison, which the page and the droplet both read as creates', async () => {
+    const normal = { historyStart: '2026-10-20T16:50:00+00:00', now: { ...SUMS, creates: 5_200_000, steady: 1_640_000 }, days: { ...SUMS, steady: 1_600_000, windows: 6 }, weeks: { ...SUMS, steady: 1_600_000, windows: 2 } };
+    const db = supabase({ ...ANSWERS, atmosphere_normal: normal });
+    const body = (await (await get(createAlmanacHandlers({ fetch: db.fetch, now: () => NOW, env: () => ({}), log: () => undefined }))).json()) as Record<string, any>;
+    expect(body.normal.now).toEqual({ ...SUMS, creates: 1_640_000, raw: 5_200_000 });
+    expect(body.normal.weeks).toEqual({ ...SUMS, creates: 1_600_000, raw: 1_600_000, windows: 2 });
+  });
+
   it('carries each cell\'s steady count when it comes, and leaves an odd one out', () => {
     const cell = { dow: 6, hour: 0, seconds: 7200, posts: 300_000, creates: 6_500_000 };
     expect(toHeatmap({ seconds: 7200, cells: [{ ...cell, steady: '2900000' }] })!.cells).toEqual([{ ...cell, steady: 2_900_000 }]);

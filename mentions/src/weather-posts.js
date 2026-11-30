@@ -27,7 +27,7 @@ import { faceRules } from './richtext.js';
 import { buildAnnouncement, defaultDeps as dispatchDeps, nextTid, ogContent, postUrl } from './dispatch.js';
 import {
   MOMENT_KINDS, WEATHER_PAGES, appAccountProblem, askGate, cardAppOf, dueMoments, enoughAccounts, evaluateWeatherDraft, isSkip, lexiconAuthority,
-  maxTags, perSecond, pickMoment, postGate, weatherPageOf, weatherPageUrl,
+  maxTags, perSecond, pickMoment, postGate, skipCode, weatherPageOf, weatherPageUrl,
 } from './gates/weather.js';
 
 db.exec(`
@@ -40,6 +40,7 @@ db.exec(`
     status      TEXT NOT NULL,             -- dispatched|failed|expired|drafted|skipped|rejected|held|posting|posted|post_failed
     gate        TEXT,                      -- which gate stopped it
     detail      TEXT,
+    skip_code   TEXT,                      -- why Poe skipped, as a code (gates/weather.js SKIP_CODES), or null
     draft_key   TEXT UNIQUE,
     draft_text  TEXT,
     page        TEXT,                      -- the report's page Poe said it's about (gates/weather.js WEATHER_PAGES), or null
@@ -58,7 +59,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS weather_post_status_idx ON weather_post(status);
 `);
 // Added after the table shipped; harmless when they already exist.
-for (const column of ['page', 'tag_accounts', 'tagged', 'app']) {
+for (const column of ['page', 'tag_accounts', 'tagged', 'app', 'skip_code']) {
   try { db.exec(`ALTER TABLE weather_post ADD COLUMN ${column} TEXT`); }
   catch { /* column already present */ }
 }
@@ -650,8 +651,11 @@ export async function handleWeatherDraft(id, deps = defaultDeps) {
   const log = { id, kind: row.kind, subject: row.subject, ...(page ? { page } : {}) };
 
   if (isSkip(draft)) {
-    if (!finish(id, 'skipped', { detail: draft.replace(/^skip\s*[:\-–—.!]?\s*/i, '').slice(0, 300) || null }, 'drafted')) return;
-    logger.info('Poe skipped a weather moment', { ...log, why: draft });
+    const code = skipCode(draft);
+    if (!finish(id, 'skipped', {
+      detail: draft.replace(/^skip\s*[:\-–—.!]?\s*/i, '').slice(0, 300) || null, skip_code: code,
+    }, 'drafted')) return;
+    logger.info('Poe skipped a weather moment', { ...log, why: draft, code });
     return;
   }
 

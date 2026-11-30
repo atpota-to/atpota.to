@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateInbound, lacksSubstance, lacksAddressedSubstance, opensWithUs, lessonIn, stopPhrase, hasIdentifier, hasRequestShape, stripBotHandle, isAddressedTo } from '../src/gates/inbound.js';
+import { evaluateInbound, lacksSubstance, lacksAddressedSubstance, opensWithUs, lessonIn, stopPhrase, comeBackPhrase, hasIdentifier, hasRequestShape, stripBotHandle, isAddressedTo } from '../src/gates/inbound.js';
 import { GATE_DEFAULTS } from '../src/config.js';
 import { BOT_DID, BOT_HANDLE, OTHER_DID } from './fixtures/events.js';
 
@@ -13,6 +13,7 @@ function deps(over = {}) {
     botHandle: BOT_HANDLE,
     gates: { ...GATE_DEFAULTS, ...(over.gates ?? {}) },
     isDenied: over.isDenied ?? (() => false),
+    isOptedOut: over.isOptedOut ?? (() => false),
     deny: over.deny ?? (() => {}),
     backoffUntil: over.backoffUntil ?? (() => null),
     setBackoff: over.setBackoff ?? (() => {}),
@@ -226,6 +227,26 @@ test('opt-out is heard even when the author is already rate limited', () => {
     repliesToAuthorSince: () => 99, repliesSince: () => 99,
   }));
   assert.equal(r.gate, 'opt_out', 'a rate limit must not be able to swallow an opt-out');
+});
+
+test('someone who opted out can come back in their own words, and only from an opt-out', () => {
+  for (const text of ['@atpota.to poe come back', '@atpota.to come back!', 'come back please', '@atpota.to opt in',
+    '@atpota.to you can reply again', 'start replying again', "@atpota.to i'm back (◕‿◕)", 'unblock me poe']) {
+    assert.equal(comeBackPhrase(text, BOT_HANDLE), true, text);
+  }
+  for (const text of ['come back to the docs later, they explain lexicons well', 'when will the old feed come back?',
+    'my favourite app came back', 'stop', '']) {
+    assert.equal(comeBackPhrase(text, BOT_HANDLE), false, text);
+  }
+  const optedOut = deps({ isDenied: () => true, isOptedOut: () => true });
+  const r = evaluateInbound(match({ text: '@atpota.to poe come back' }), optedOut);
+  assert.equal(r.gate, 'opt_in');
+  assert.equal(r.optIn, true);
+  // A manual block isn't lifted by a phrase: still the denylist.
+  const blocked = deps({ isDenied: () => true, isOptedOut: () => false });
+  assert.equal(evaluateInbound(match({ text: '@atpota.to poe come back' }), blocked).gate, 'denylist');
+  // From someone who never left, it's an ordinary post.
+  assert.notEqual(evaluateInbound(match({ text: '@atpota.to poe come back' }), deps({ isOptedOut: () => false })).gate, 'opt_in');
 });
 
 test('"stop by the docs" is not an opt-out', () => {

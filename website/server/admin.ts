@@ -9,7 +9,8 @@
  *
  * Where it goes: two upstreams, each on ADMIN_SHARED_SECRET, which nothing else holds:
  *   the bot     POST {POE_AGENT_URL}/admin/memory    every private memory (bot/agent/lib/memory-admin.ts)
- *   the droplet {DROPLET_ADMIN_ORIGIN}/admin/...     state, guidance, history, nap (mentions/src/admin.js)
+ *   the droplet {DROPLET_ADMIN_ORIGIN}/admin/...     state, guidance, history, nap, what Poe didn't say
+ *                                                    and the labels on it (mentions/src/admin.js)
  * Both get the admin's DID too; the droplet checks it against its own ADMIN_DIDS. The secret
  * must differ from WEBSITE_SHARED_SECRET, which can only ever assert a chat visitor.
  *
@@ -17,8 +18,11 @@
  *   ADMIN_SHARED_SECRET     required (503 without it)
  *   DROPLET_ADMIN_ORIGIN    default https://hook.atpota.to
  *
- * GET  ?view=overview | history&slot=&scope= | person&did= | digest
- * POST { target: "memory" | "restore" | "guidance" | "nap", ... }
+ * GET  ?view=overview | history&slot=&scope= | person&did= | digest | outcomes&days=&kind=&gate= | denylist
+ * POST { target: "memory" | "restore" | "guidance" | "nap" | "label" | "undeny", ... }
+ *
+ * Every view and target is listed here, and anything else is refused before it reaches an
+ * upstream: the droplet answers only the paths this file asks for.
  */
 
 import { POE_DID } from './blog/config.js';
@@ -37,6 +41,17 @@ const DID_RE = /^did:(?:plc:[a-z2-7]{24}|web:[a-zA-Z0-9.-]{1,253})$/;
 const SLOTS = new Set(['life', 'operator-dm-life', 'self', 'operator-notes', 'person']);
 const MEMORY_ACTIONS = new Set(['read', 'add', 'edit', 'remove', 'remove-archived']);
 const SHARED_SCOPES: Record<string, string> = { life: 'poe-life', 'operator-dm-life': 'poe-operator-dm-life', self: 'poe-self' };
+/** What Poe didn't say, by kind, and the verdicts an admin can give each (REVIEW_VERDICTS in mentions/src/db.js). */
+export const OUTCOME_VERDICTS: Record<string, readonly string[]> = {
+  gated: ['should_have_answered', 'good_call'],
+  refused: ['should_have_answered', 'good_call'],
+  declined: ['should_have_answered', 'good_call'],
+  fallback: ['should_have_answered', 'good_call'],
+  weather: ['should_have_posted', 'good_skip'],
+};
+const GATE_RE = /^[A-Za-z0-9_:-]{1,60}$/;
+const OUTCOME_DAYS = new Set(['1', '7', '30', '90']);
+const NOTE_MAX = 500;
 
 export interface AdminConfig {
   admins: string[];
@@ -176,6 +191,17 @@ export function createAdminHandlers(deps: AdminDeps = {}): AdminHandlers {
       return answer(await memory({ action: 'read', slot: 'person', did }, config, who.did));
     }
     if (view === 'digest') return answer(await droplet('/admin/digest', config, who.did));
+    if (view === 'denylist') return answer(await droplet('/admin/denylist', config, who.did));
+    if (view === 'outcomes') {
+      const days = params.get('days') || '7';
+      const kind = params.get('kind') || '';
+      const gate = params.get('gate') || '';
+      if (!OUTCOME_DAYS.has(days) || (kind && !(kind in OUTCOME_VERDICTS)) || (gate && !GATE_RE.test(gate))) {
+        return fail(400, "which of what poe didn't say?");
+      }
+      const query = new URLSearchParams({ days, ...(kind ? { kind } : {}), ...(gate ? { gate } : {}), limit: '150' });
+      return answer(await droplet(`/admin/outcomes?${query}`, config, who.did));
+    }
     return fail(404, 'no such view');
   }
 
@@ -190,7 +216,7 @@ export function createAdminHandlers(deps: AdminDeps = {}): AdminHandlers {
     const parsed = parseJson(raw.text);
     const body = parsed.ok && parsed.value && typeof parsed.value === 'object' ? (parsed.value as Record<string, unknown>) : null;
     if (!body) return fail(400, 'send a JSON object');
-    const target = ['memory', 'restore', 'guidance', 'nap'].includes(String(body.target)) ? String(body.target) : 'unknown';
+    const target = ['memory', 'restore', 'guidance', 'nap', 'label', 'undeny'].includes(String(body.target)) ? String(body.target) : 'unknown';
     log({ event: 'admin', status: 200, code: `post_${target}` });
 
     switch (body.target) {
@@ -224,8 +250,25 @@ export function createAdminHandlers(deps: AdminDeps = {}): AdminHandlers {
       }
       case 'nap':
         return answer(await droplet('/admin/nap', config, who.did, { text: String(body.text ?? '').slice(0, 200) }));
+      case 'label': {
+        // An admin's verdict on something Poe didn't say; a null verdict takes theirs off.
+        const kind = String(body.kind ?? '');
+        const refId = Number(body.refId);
+        const verdict = body.verdict ?? null;
+        const note = body.note ?? null;
+        if (!(kind in OUTCOME_VERDICTS) || !Number.isInteger(refId) || refId < 1) return fail(400, 'which one?');
+        if (verdict !== null && !OUTCOME_VERDICTS[kind]!.includes(String(verdict))) return fail(400, 'that verdict is not one the admin page gives');
+        if (note !== null && (typeof note !== 'string' || note.length > NOTE_MAX)) return fail(400, `a note is text, up to ${NOTE_MAX} characters`);
+        return answer(await droplet('/admin/label', config, who.did, { kind, refId, verdict, ...(note ? { note } : {}) }));
+      }
+      case 'undeny': {
+        // Let someone Poe won't answer be answered again.
+        const did = String(body.did ?? '');
+        if (!DID_RE.test(did)) return fail(400, 'whose block?');
+        return answer(await droplet('/admin/denylist', config, who.did, { did }));
+      }
       default:
-        return fail(400, 'target must be memory, restore, guidance or nap');
+        return fail(400, 'target must be memory, restore, guidance, nap, label or undeny');
     }
   }
 

@@ -45,7 +45,9 @@ export default defineTool({
     "\"forecast\" is the next 12 hours: records a second, condition, a likely range and the chance of gusts " +
     "and of a storm each hour, the network's sunrise and sunset (when the usual day climbs past halfway " +
     "between its quietest and busiest hours, and falls back), and how far off its forecasts have been " +
-    "against just going by usual. It's a real forecast, so say it as one, with its uncertainty. " +
+    "against simpler ones (`skill`) and, once the station has kept them, what it said against what came " +
+    "(`trackRecord`; its range should catch about 80% of hours), each by hours ahead: say which. " +
+    "It's a real forecast, so say it as one, with its uncertainty. " +
     "\"hosts\" is where the atmosphere lives: the PDS hosts (servers that hold accounts), from the " +
     "station's census of the relay's list every 10 minutes. Active hosts, Bluesky's own (the ~90 " +
     "*.host.bsky.network) and independent ones, how many wrote lately, the accounts on each side (every account a host " +

@@ -4,7 +4,7 @@
  * form fields, editable regions or the widget itself never do.
  */
 
-import { collapseWhitespace } from './client';
+import { MAX_SELECTION, collapseWhitespace } from './client';
 
 export const ASKABLE_SELECTOR = '[data-poe-askable]';
 export const MIN_SELECTION = 2;
@@ -141,12 +141,24 @@ export function currentSection(root: Element, line: number, maxChars = 2000): { 
     length += text.length + 1;
     if (length > maxChars) break;
   }
-  let text = parts.join(' ');
-  if (text.length > maxChars) {
-    let cut = text.slice(0, Math.max(0, maxChars - 1));
-    const space = cut.lastIndexOf(' ');
-    if (space > maxChars * 0.8) cut = cut.slice(0, space);
-    text = `${cut.trimEnd()}…`;
-  }
-  return { title, text };
+  return { title, text: clipAtWord(parts.join(' '), maxChars) };
+}
+
+/** `text` in at most `maxChars`: cut at a word, with "…", when it does not fit. */
+export function clipAtWord(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  let cut = text.slice(0, Math.max(0, maxChars - 1));
+  const space = cut.lastIndexOf(' ');
+  if (space > maxChars * 0.8) cut = cut.slice(0, space);
+  return `${cut.trimEnd()}…`;
+}
+
+/**
+ * A "what's this?" answer (say.ts explain) as the selection for the question after it. The
+ * page wrote that answer ahead of time and the bot never saw it, so "why is that?" straight
+ * after one would have nothing to point at. The question it answered, then the answer, on one
+ * line like any selection, and within the 2000 characters a request can carry.
+ */
+export function explainerSelection(question: string, answer: string, maxChars = MAX_SELECTION): string {
+  return clipAtWord(collapseWhitespace(`${question} ${answer}`), maxChars);
 }

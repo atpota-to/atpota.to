@@ -14,6 +14,7 @@ import {
   attachPostProposal, livePostProposalFor, decidePostProposal, publishPostProposal,
 } from './operator-posts.js';
 import { addGuidance, isGuidanceDm, parseGuidanceDm } from './guidance.js';
+import { attachGuidanceProposals, decideGuidanceProposals, liveGuidanceProposalsFor } from './guidance-proposals.js';
 import {
   attachDraftReply, currentDraft, decideCorrection, decidePublish, liveCorrectionFor, livePublishFor, parseDraftCommand,
   runConfirmed, runDraftCommand,
@@ -204,7 +205,12 @@ export function receiveDraft(body) {
     const base = withDraft?.text ?? text;
     const withProposal = withDraft?.proposal ? null
       : (config.dispatch.enabled ? attachProposal(body.dmId, base) : null) ?? attachPostProposal(body.dmId, base);
-    const final = withProposal ?? withDraft?.text;
+    // Rules Poe proposed with save_guidance, kept on a yes (guidance-proposals.js),
+    // unless this reply already asks the operator to say yes to something else.
+    const withRules = attachGuidanceProposals(body.dmId, withProposal ?? withDraft?.text ?? text, {
+      taken: Boolean(withDraft?.proposal || withProposal),
+    });
+    const final = withRules ?? withProposal ?? withDraft?.text;
     if (final) {
       db.prepare(`UPDATE operator_dm SET draft_text = ? WHERE message_id = ? AND status = 'drafted'`)
         .run(final, body.dmId);
@@ -522,6 +528,16 @@ export async function pollOperatorDms({ api = chat, fetcher = fetch, dispatchDep
           : "ok, i won't post it.";
         db.prepare(`UPDATE operator_dm SET status = 'drafted', draft_text = ?, shared_text = NULL, updated_at = ?
           WHERE message_id = ? AND status = 'publishing'`).run(reply, nowIso(), row.message_id);
+        await deliverDm(db.prepare('SELECT * FROM operator_dm WHERE message_id = ?').get(row.message_id), api);
+        continue;
+      }
+      // A plain yes or no straight back to rules Poe proposed with save_guidance.
+      const ruleAnswer = isAdmin(row.operator_did) ? parseConfirmation(row.text) : null;
+      const rules = ruleAnswer ? liveGuidanceProposalsFor(row) : [];
+      const ruleReply = rules.length ? decideGuidanceProposals(rules, ruleAnswer, row.message_id) : null;
+      if (ruleReply) {
+        db.prepare(`UPDATE operator_dm SET status = 'drafted', draft_text = ?, shared_text = NULL, updated_at = ?
+          WHERE message_id = ? AND status = 'queued'`).run(ruleReply, nowIso(), row.message_id);
         await deliverDm(db.prepare('SELECT * FROM operator_dm WHERE message_id = ?').get(row.message_id), api);
         continue;
       }

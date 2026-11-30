@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MAX_ANSWER_TEXT } from '../src/poe/client.js';
+import { MAX_ANSWER_TEXT, MAX_SELECTION } from '../src/poe/client.js';
 import {
   MAX_POE_TEXT,
   MAX_TRANSCRIPT,
@@ -175,6 +175,21 @@ describe('transcript', () => {
     ]);
     const [, restored] = loadTranscript();
     expect(restored).toEqual({ role: 'poe', text, links: ['https://aturi.to/x'] });
+  });
+});
+
+describe('the context a question went with', () => {
+  it('keeps a question\'s selection, capped like a request\'s, so "try again" can send it the same way', () => {
+    expect(parseEntry({ role: 'you', text: 'what does this mean?', quote: 'labelers', selection: 'labelers' })).toEqual({
+      role: 'you',
+      text: 'what does this mean?',
+      quote: 'labelers',
+      selection: 'labelers',
+    });
+    const long = parseEntry({ role: 'you', text: 'q', selection: 's'.repeat(5000) });
+    expect(long && long.role === 'you' && long.selection?.length).toBe(MAX_SELECTION);
+    expect(parseEntry({ role: 'you', text: 'q', selection: 42 })).toEqual({ role: 'you', text: 'q' });
+    expect(parseEntry({ role: 'you', text: 'q', selection: '' })).toEqual({ role: 'you', text: 'q' });
   });
 });
 

@@ -271,21 +271,23 @@ export function evaluateOutbound(draft, deps) {
   // 7. Links. At most two, and each one has to be accounted for.
   //
   //    The brief's rule is "every link must have appeared in a tool result from
-  //    that turn". The callback contract carries {key, threadRoot, text} and no
-  //    tool results, so that set is only available if the agent starts sending
-  //    it -- the callback accepts an optional `links` array for exactly that,
-  //    and when it is present this gate enforces the rule exactly. Until then
-  //    the fallback is a host allowlist, which is weaker (it cannot catch a
-  //    plausible-looking but invented path on a real domain) but still refuses
-  //    every link to a domain the potato has no business citing.
+  //    that turn". The agent sends the URLs its tools returned as `links`, and
+  //    when that list is present this gate enforces the rule exactly. An empty
+  //    list is exact too: it means no tool returned a URL, so the draft has no
+  //    sourced link to give. (Until 2026-11-30 an empty list fell back to the
+  //    host allowlist, so a reply written with no tool calls could carry an
+  //    invented path on aturi.to or another allowed host.)
+  //
+  //    Only a draft that arrives with no list at all (a caller that predates
+  //    `links`) falls back to the host allowlist, which is weaker: it cannot
+  //    catch a plausible-looking but invented path on a real domain, but it
+  //    still refuses every link to a domain the potato has no business citing.
   const links = detectLinks(text);
   if (links.length > g.maxLinks) {
     return fail('too_many_links', `${links.length} links, limit ${g.maxLinks}`);
   }
   if (links.length) {
-    const allow = deps.allowedLinks instanceof Set && deps.allowedLinks.size
-      ? deps.allowedLinks
-      : null;
+    const allow = deps.allowedLinks instanceof Set ? deps.allowedLinks : null;
     const hosts = deps.allowedLinkHosts ?? DEFAULT_LINK_HOSTS;
     for (const l of links) {
       if (allow) {

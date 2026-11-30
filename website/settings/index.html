@@ -8,7 +8,7 @@
     <meta name="robots" content="noindex">
     <title>settings · atpotato</title>
     <meta name="title" content="settings · atpotato">
-    <meta name="description" content="your settings on atpota.to: who you are signed in as, and asking poe to forget everything it remembers about you.">
+    <meta name="description" content="your settings on atpota.to: who you are signed in as, every note poe keeps about you, and asking poe to forget any of it.">
     <link rel="canonical" href="https://atpota.to/settings">
     <meta name="color-scheme" content="light dark">
     <meta name="theme-color" content="#F4EEDF">
@@ -19,7 +19,7 @@
     <meta property="og:site_name" content="atpotato">
     <meta property="og:url" content="https://atpota.to/settings">
     <meta property="og:title" content="settings · atpotato">
-    <meta property="og:description" content="your settings on atpota.to: who you are signed in as, and asking poe to forget everything it remembers about you.">
+    <meta property="og:description" content="your settings on atpota.to: who you are signed in as, every note poe keeps about you, and asking poe to forget any of it.">
     <meta property="og:image" content="https://atpota.to/og/home.png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
@@ -73,7 +73,20 @@
             <section class="tile settings-card" aria-labelledby="settings-memory-title" data-settings-memory hidden>
                 <h2 class="settings-card__title" id="settings-memory-title">what poe remembers</h2>
                 <p class="settings-card__text">poe keeps a few short notes about the people it talks to, so it can keep its answers short: what you build, how technical you are, how you like to be talked to. it saves them when you mention it on bluesky or chat with it here while signed in, and they're public, in poe's own repo.</p>
-                <p class="settings-card__text">if you'd rather it didn't, poe can forget you. that empties every note it keeps about you, on bluesky and here, and replaces the public copy in its repo.</p>
+
+                <!-- src/scripts/settings.ts fills the list from /api/poe-notes, held-back notes included. -->
+                <div class="settings-notes" data-notes>
+                    <h3 class="settings-notes__title" id="settings-notes-title">poe's notes about you</h3>
+                    <p class="settings-notes__status" role="status" data-notes-status></p>
+                    <ul class="settings-notes__list" aria-labelledby="settings-notes-title" data-notes-list hidden></ul>
+                    <p class="settings-card__note" data-notes-private hidden>a note marked private is too long or has a link in it, so it stays out of poe's public repo. poe still remembers it, though, so it's here for you to see.</p>
+                    <div class="settings-notes__buttons">
+                        <button type="button" class="btn btn--outline btn--sm" data-notes-retry hidden>try again</button>
+                        <button type="button" class="btn btn--outline btn--sm" data-notes-signin hidden>sign in again</button>
+                    </div>
+                </div>
+
+                <p class="settings-card__text">if you'd rather it forgot you altogether, poe can do that too. that empties every note it keeps about you, on bluesky and here, and replaces the public copy in its repo.</p>
                 <p class="settings-card__note">poe will still answer you after that. if you tell it new things about yourself later, it may jot those down again, and you can come back here any time.</p>
 
                 <div class="settings-forget" data-forget>

@@ -360,8 +360,11 @@ export async function postDraftToDroplet(draft: {
   threadRoot: string;
   postUri: string;
   attempt: number;
+  /** Empty when Poe chose to stay quiet; the droplet settles that as declined. */
   text: string;
   links: string[];
+  /** Set when the turn failed, so the droplet retries soon instead of in 20 minutes. */
+  failed?: { code: string };
 }): Promise<void> {
   const url = process.env.DROPLET_CALLBACK_URL;
   const secret = process.env.DROPLET_SHARED_SECRET;

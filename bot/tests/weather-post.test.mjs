@@ -49,7 +49,7 @@ test("the prompt fences the facts and offers the skip", () => {
   assert.match(prompt, /a storm rolled in/);
   assert.ok(prompt.includes(JSON.stringify(moment.facts)));
   assert.ok(prompt.includes('(daily): "breezy today"'));
-  assert.match(prompt, /answer exactly "skip"/);
+  assert.match(prompt, /answer "skip: " and the reason.s code, one of no_data, not_real, one_account, name, repeat or other/);
   assert.match(prompt, /not all there is: read_weather has much more/);
   assert.equal(WeatherMoment.safeParse({ ...moment, recent: Array(10).fill(moment.recent[0]) }).success, true);
   assert.match(prompt, /https:\/\/atpota\.to\/weather/);

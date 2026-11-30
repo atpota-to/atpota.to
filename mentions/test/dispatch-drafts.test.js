@@ -6,7 +6,7 @@ import { pollOperatorDms, receiveDraft, settleCommands } from '../src/operator-d
 import {
   weeklySlot, draftWindow, parseDraftCommand, applyEdits, tick, handleDraftCall, receiveDraftDone, sendOutbox,
   previewFor, getDraft, currentDraft, startDraft, publishConfirmed, attachDraftReply, livePublishFor, decidePublish,
-  publicPage, liveCorrectionFor, decideCorrection, runConfirmed,
+  publicPage, liveCorrectionFor, decideCorrection, runConfirmed, paragraphDiff, draftEdits,
 } from '../src/dispatch-drafts.js';
 
 const POE = 'did:plc:6qw63oash3jfnpykvpbwnq5z';
@@ -275,6 +275,47 @@ test('operator edits from a DM: read, change, and the preview link goes under th
   const under = attachDraftReply(dm, 'done! i quoted him exactly.');
   assert.deepEqual(under, { text: `done! i quoted him exactly.\n\npreview (version 2): ${previewFor(draftNow.preview_token).status === 200 ? `https://atpota.to/blog/preview/${draftNow.preview_token}` : ''}`, proposal: false });
   assert.equal(attachDraftReply(answering(), 'no draft work here'), null);
+});
+
+test('a paragraph diff finds the runs that changed, in order', () => {
+  assert.deepEqual(paragraphDiff(['a', 'b', 'c'], ['a', 'b', 'c']), []);
+  assert.deepEqual(paragraphDiff(['a', 'b', 'c'], ['a', 'B', 'c']), [{ before: ['b'], after: ['B'] }]);
+  assert.deepEqual(paragraphDiff(['a', 'b', 'c', 'd'], ['a', 'd', 'e']), [{ before: ['b', 'c'], after: [] }, { before: [], after: ['e'] }]);
+  assert.deepEqual(paragraphDiff([], ['x']), [{ before: [], after: ['x'] }]);
+});
+
+test('what the operator changed: Poe reads the edits from a DM, and going live offers to learn from them', async () => {
+  const w = desk();
+  const draft = await readyDraft(w);
+  const dm = answering();
+  assert.equal((await fromDm(dm, { action: 'edits' })).body.note, 'the operator asked for no edits');
+  await fromDm(dm, { action: 'save', title: 'spaces, nearly', edits: [{ find: 'said the beta is close.', replace: 'said the beta is "pretty close".' }] });
+
+  const read = await fromDm(answering(), { action: 'edits' });
+  assert.equal(read.body.found, true);
+  assert.equal(read.body.rounds, 1);
+  assert.deepEqual(read.body.title, { before: 'spaces near beta', after: 'spaces, nearly' });
+  assert.equal(read.body.changes.length, 1);
+  assert.match(read.body.changes[0].before[0], /said the beta is close\./);
+  assert.match(read.body.changes[0].after[0], /said the beta is "pretty close"\./);
+  assert.equal(read.body.truncated, false);
+  // Only an operator's DM may read them, never the drafting session.
+  assert.ok([403, 409].includes((await fromDrafting(draft.id, { action: 'edits' })).status));
+
+  // Going live says how much changed and offers to learn from it.
+  const propose = answering();
+  await fromDm(propose, { action: 'propose_publish', version: 2 });
+  attachDraftReply(propose, 'ready!');
+  db.prepare(`UPDATE operator_dm SET status = 'sent', updated_at = ? WHERE message_id = ?`).run(new Date().toISOString(), propose);
+  const yes = { message_id: 'yes-edits', operator_did: admin, convo_id: 'poe-convo', received_at: new Date(Date.now() + 1000).toISOString() };
+  db.prepare(`INSERT INTO operator_dm (message_id, convo_id, operator_did, received_at, status, updated_at) VALUES (?, ?, ?, ?, 'queued', ?)`)
+    .run(yes.message_id, yes.convo_id, admin, yes.received_at, new Date().toISOString());
+  assert.equal(decidePublish(livePublishFor(yes).id, 'yes', yes.message_id), true);
+  const reply = await publishConfirmed(yes.message_id, w.deps);
+  assert.match(reply, /you changed one part of my draft\. ask me what i learned from your edits/);
+  // Once it's published, "latest" finds the same edits.
+  assert.equal((await fromDm(answering(), { action: 'edits', issue: 'latest' })).body.changes.length, 1);
+  assert.deepEqual(draftEdits(getDraft(draft.id)).changes, read.body.changes);
 });
 
 test('make it live: the exact steps, a yes, one document, then the announcement', async () => {

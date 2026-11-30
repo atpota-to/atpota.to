@@ -384,7 +384,7 @@ signed record, never from parsing text.
 Inbound, in order. Every one exists because a bot without it has embarrassed
 somebody:
 
-`self` → `opt_out` → `denylist` → `bot_loop_backoff` → `staleness` → `language`
+`self` → `opt_out` → `opt_in` → `denylist` → `bot_loop_backoff` → `staleness` → `language`
 → `substance` → `mention_crowd` → `thread_depth` → `bot_loop` → `per_account_rate`
 → `global_rate`
 
@@ -409,6 +409,20 @@ it, and the gates refuse it. It is the one failure that compounds without limit.
 Opt-out is checked **before** the denylist and before every rate limit: somebody
 asking to be left alone has to be heard even when they are already rate limited,
 or the only way to opt out is to not be talking to us.
+
+An opt-out other than "forget me" gets one fixed reply the first time, so the
+person knows it worked and how to undo it: "okay, i'll stay out of your mentions
+from now on. if you ever want me back, just say "poe come back"." (`OPT_OUT_ACK`
+in `src/poster.js`). "forget me" keeps its farewell turn instead. `opt_in` is how
+they come back: a short post from someone on the denylist **for an opt-out**
+that is essentially just "poe come back" (or "opt in", "you can reply again",
+"i'm back"; `comeBackPhrase` in `gates/inbound.js`) takes them off it and gets one
+fixed welcome back. It is their own signed post, so nobody else can lift it. A
+manual block (any other `reason` in `denylist`) is lifted only on the admin
+page's "won't answer" tab, which also lifts opt-outs for someone who asks another
+way. The two fixed replies go out at most once a day per person between them, so
+"stop", "come back", "stop" is one reply. Until 2026-11-30 an opt-out was silent
+and permanent, with no way back.
 
 Outbound: `kill_switch` → `empty` → `length_graphemes` → `markdown` →
 `third_party_mention` → `too_many_links` → `unsourced_link` → `duplicate`.
@@ -455,9 +469,9 @@ weather post, which can tag only the apps' own accounts the droplet checked
 before Poe was asked (see [Tagging an app's account](#tagging-an-apps-account)),
 and a reply, which can tag only the operator (below).
 
-**Opt-out phrases are matched as demands, not as words.** A denylisting is
-permanent with no appeal flow, so a false positive silently and forever stops
-answering somebody who was asking a question — and several stop phrases are
+**Opt-out phrases are matched as demands, not as words.** A false positive
+stops answering somebody who was asking a question until they say "poe come
+back" or an admin lifts it — and several stop phrases are
 perfectly ordinary things to ask an atproto bot: *"how do I opt out of the
 firehose?"*, *"how do I make the PDS forget me?"*, *"does the error go away if I
 rebuild?"*. A question mark, a request word, or more than 80 characters means it
@@ -489,7 +503,12 @@ is "every link must have appeared in a tool result from that turn", and the
 brief's callback contract carries only `{key, threadRoot, text}`. The callback
 was written to accept an optional `links: string[]` in case the agent ever sent
 one. On 2026-09-23 the first real draft arrived with that array populated, so
-the exact rule is in force and the host allowlist is only a fallback.
+the exact rule is in force and the host allowlist is only a fallback. One hole
+stayed open until 2026-11-30: an empty array (a turn that called no tools) also
+fell back to the allowlist, so an invented `https://aturi.to/…` path could pass.
+An empty array is exact now. The agent also keeps the links across the turns of
+one post, so a retry that repeats a correct link from the first attempt is not
+refused for it.
 
 Its first act was to reject a correct answer, which is worth recording. The
 draft ended `…owned by whoever owns bsky.app. …spec: https://atproto.com/specs/nsid`,
@@ -551,8 +570,10 @@ The agent calls back:
 POST <DROPLET_CALLBACK_URL>
 x-atpotato-secret: <shared secret>
 
-{ "key": "<sessionId>:<turnId>", "threadRoot": "at://…", "text": "the draft",
-  "links": ["https://…"] }        // optional, see Known gaps
+{ "key": "<sessionId>:<turnId>", "threadRoot": "at://…", "postUri": "at://…",
+  "attempt": 1, "text": "the draft",
+  "links": ["https://…"],         // the URLs the turn's tools returned
+  "failed": { "code": "…" } }     // only when the turn failed
 ```
 
 `key` is an idempotency key under a UNIQUE constraint. The endpoint answers 2xx
@@ -560,8 +581,24 @@ only **after** the draft is durable, because the agent drops a draft it cannot
 deliver — it logs and moves on rather than failing the turn. A duplicate
 delivery still gets a 200 so the agent stops retrying, and does nothing.
 
+Every turn ends in a callback, so silence and failure are told apart:
+
+- **An empty `text`** is Poe choosing to stay quiet (the prompt asks for nothing
+  when a post holds no question). It settles as `declined` with gate `silence`
+  and nothing is posted. Before 2026-11-30 the agent sent nothing for a silence,
+  so the row sat in `sent_to_agent` and was re-run as if lost.
+- **`failed`** means the turn failed (a model call, a tool, the runtime). It is
+  kept in `rejections` with direction `agent` and gate `turn_failed`, and the row
+  is made due at the next reconcile sweep (every `RECONCILE_MS`, 2 minutes)
+  instead of after the stuck window. On the last allowed attempt it fails at
+  once, with the code, rather than becoming an unexplained `no_draft`.
+- **`links`** is exact when present, even empty: a link in the draft that no tool
+  returned is refused as `unsourced_link`. Only a callback with no `links` at all
+  falls back to the host allowlist.
+
 Because delivery cannot be assumed, `src/reconcile.js` re-dispatches anything
-sitting in `sent_to_agent` for more than 5 minutes, twice, then fails it loudly.
+sitting in `sent_to_agent` for more than `RECONCILE_STUCK_MIN` (20 minutes), up
+to `RECONCILE_MAX_RETRIES` (2) attempts in all, then fails it loudly.
 A turn whose post has aged well past the staleness window is not retried at all —
 replying to a two-hour-old question reads as a bot waking up, not as an answer.
 
@@ -871,9 +908,20 @@ operator: "yes" ──► create the document in atpota.to's repo ──► anno
 
 **What Poe learns from the edits.** Feedback in a DM on how issues should be
 written ("lead the weather with the link", "check the code before framing an
-argument") becomes standing guidance for the `dispatch` arena: Poe saves it with
-`save_guidance` when the operator asks it to remember, or the operator DMs
-`dispatch: ...` directly. Every drafting session follows it. When a few pile up,
+argument") becomes standing guidance for the `dispatch` arena: Poe proposes it
+with `save_guidance` when the operator asks it to remember, and it is kept when
+the operator answers yes to the rule shown under Poe's reply, or the operator DMs
+`dispatch: ...` directly. Every drafting session follows it.
+
+The edits themselves are kept: every save is a version, tagged `drafting` when Poe
+wrote it and `dm:<id>` when the operator asked for it. The draft desk's `edits`
+action (`draftEdits` in `src/dispatch-drafts.js`, operator DMs only) diffs Poe's
+last draft of its own against the newest version, paragraph by paragraph, with
+the title and description, and Poe reads it with `read_dispatch_edits`. When an
+issue goes live after edits, the "it's live" DM says how many parts changed and
+offers to learn from them; asked what it learned, Poe proposes one to three
+rules, and the operator keeps or drops each with a yes or no, like any other
+proposed rule. When a few pile up,
 fold them into `bot/agent/skills/dispatch-issue.md` (or `dispatch-weather.md`)
 and retire them on the admin page.
 
@@ -975,9 +1023,18 @@ out in the last 2 hours (`weatherMinGapMin`), or it has been asked 8 times in
 threshold is a `weather*` key in `gates.json`; `weatherKinds` lists the kinds it
 may ask about, so removing one turns it off.
 
+A skip comes with a code (`skip: one_account`), kept in `weather_post.skip_code`
+next to the words in `detail`: `no_data`, `not_real`, `one_account`, `name`,
+`repeat` or `other` (`SKIP_CODES` in `gates/weather.js`). The first four mean the
+moment was a false alarm, and one of those holds up the next of its kind for
+`weatherFalseAlarmCooldownHours` (2) instead of the kind's whole cooldown, so one
+account's import that looked like a storm doesn't keep a real storm an hour later
+from being asked about. Until 2026-11-30 every skip started the full cooldown. A
+skip without a code is treated as before.
+
 A moment goes to the agent as `POST /weather/moment` (shared secret) with the
 station's numbers and Poe's last five weather posts. Poe reads the station and
-answers with the post, or `skip`, on `DROPLET_CALLBACK_URL`, the URL a reply's
+answers with the post, or `skip: <code>`, on `DROPLET_CALLBACK_URL`, the URL a reply's
 draft comes back on; its `momentId` tells it from a reply, so nginx needs nothing
 new. When the post is about one part of the report, Poe names that page
 (`choose_weather_page`), and the draft carries it as `page`: `diversity`, `trends`,
@@ -1128,8 +1185,15 @@ read and write each slot, in which arena, is one table,
   `dispatch`, `operator-dm`). Lessons from an admin's `remember:` post (public,
   published as `to.atpota.poe.lesson` records, `npm run lessons`), private
   `style:` voice notes, and rules: a DM starting `dispatch:`, `weather:`,
-  `website:` or `bluesky:`, one Poe saved with `save_guidance` when the operator
-  asked it to remember, or one added on the admin page. The agent reads them
+  `website:` or `bluesky:`, one Poe proposed with `save_guidance` when the
+  operator asked it to remember, or one added on the admin page. A rule Poe
+  proposes is not saved at once: it waits in `guidance_proposal`
+  (`src/guidance-proposals.js`), shows under Poe's DM reply exactly as it would
+  be saved, and is kept when the operator's next message is a plain yes (several
+  from one reply are kept or dropped together; a reply that already asks for a yes
+  to something else sets them aside and says so). Before 2026-11-30 Poe's wording
+  was saved without the operator seeing it, and guidance wins over Poe's other
+  instructions in every turn of its arenas. The agent reads them
   all through `POST /memory` (`{ guidance: "list" }`) and gives every turn the
   ones for its arena, as instructions. Until 2026-11-02 lessons and style notes
   were two tables sent only with Bluesky replies; both were copied in.
@@ -1141,16 +1205,73 @@ read and write each slot, in which arena, is one table,
   `/memory/snapshot`, which also moved the old dispatch-notes slot into guidance.
 - **The weekly digest** (`src/memory-digest.js`): at `MEMORY_DIGEST_DAY` and
   `MEMORY_DIGEST_HOUR_UTC` (Sunday 18:00 UTC by default), a DM to the first
-  `ADMIN_DIDS` operator saying what Poe remembered and forgot that week.
+  `ADMIN_DIDS` operator saying what Poe remembered and forgot that week, and
+  how its week went (`src/outcomes.js`): replies posted and how many were the
+  fixed fallback, deliberate silences and failed turns, mentions the inbound
+  gates dropped and drafts the outbound gates refused (by gate, with two of
+  Poe's refused drafts cut to 90 characters), weather moments asked, posted and
+  skipped, posts proposed in DMs and how they were answered, rounds of edits per
+  dispatch issue, the voice habits (`src/voice-tells.js`) common in that week's
+  replies against the week before, and any arena whose guidance is near or past
+  the 40-item cap. None of it is shown to the model.
   `MEMORY_DIGEST=off` stops it. The same tick prunes the log daily and, on the
   first three days of a month, asks the agent's `/memory/rollup` to sum up the
   journals' last month.
 - **The admin API** (`src/admin.js`, `/admin/` on the callback server): the
   website's admin page (`website/server/admin.ts`) reads state, guidance,
-  people and the backup log, changes guidance, and naps or wakes Poe. Every
+  people (with the handle each last mentioned Poe with, from the queue) and the
+  backup log, changes guidance, naps or wakes Poe, reads and labels what Poe
+  didn't say (below), and lists who Poe won't answer (`GET /admin/denylist`,
+  the "won't answer" tab) and lifts one (`POST /admin/denylist` with `{ did }`). Every
   request needs `ADMIN_SHARED_SECRET` (never `DROPLET_SHARED_SECRET`; unset, it
   answers 503) and `x-atpotato-admin-did` naming an `ADMIN_DIDS` admin or Poe.
-  Memory itself is edited through the agent's `/admin/memory`.
+  Memory itself is edited through the agent's `/admin/memory`. Every route rides
+  nginx's `location ^~ /admin/` block, so a new one needs nothing in nginx; the
+  website's proxy lists each view and target it passes on, so a new one goes there.
+
+### What Poe didn't say, on the admin page
+
+Everything `npm run review` and `npm run weather` show over SSH about what Poe
+didn't say is on the admin page's "what poe didn't say" tab, where an admin can
+tap whether it was right. Five kinds, each one query in `src/admin.js`
+(`OUTCOME_SQL`), with what stopped it as its `gate`:
+
+| kind | rows | gate |
+| --- | --- | --- |
+| `gated` | mentions an inbound gate dropped (`queue`, `gated_out`) | the gate |
+| `refused` | drafts an outbound gate refused (`rejections`, outbound), each draft its own row, with what happened after | the gate |
+| `declined` | drafts that chose not to answer (`queue`, `declined`) | `non_answer` |
+| `fallback` | the fixed "ask me again" replies (`FALLBACK_REPLIES`) sent after a rewrite was refused too | the gate that refused the rewrite |
+| `weather` | weather moments `skipped`, `held`, `rejected` or `expired` (`weather_post`) | the gate, or the status when there wasn't one |
+
+Bench samples (`voice-sample`) are left out. A mention shows its author's
+handle, or, when it has none (a Jetstream match a gate dropped before it was
+dispatched, which is when a handle is looked up), the handle that account last
+mentioned Poe with. Nothing here asks the network.
+
+- `GET /admin/outcomes?days=7&kind=&gate=&limit=100`: the rows in the last
+  `days` (1 to 90), newest first, at most `limit` (up to 300), of one kind or
+  all, by one gate or any; each with every admin's label on it. `counts` has
+  every kind's rows by gate over the whole window, whatever the filters, and
+  `total` how many match them.
+- `POST /admin/label` `{ kind, refId, verdict, note? }`: an admin's verdict.
+  `should_have_answered` or `good_call` for the four mention kinds,
+  `should_have_posted` or `good_skip` for weather; `null` takes theirs off.
+  One label per admin per row (`review_label`, keyed on `kind`, `ref_id`,
+  `by_did`, in `src/db.js`), so tapping another verdict changes it. A row that
+  doesn't exist is a 404.
+
+`npm run -s export-labels` turns the labelled rows into eval cases, as JSON on
+stdout (`-s` keeps npm's banner off it), or into a file given as
+`npm run export-labels -- ~/labels.json`, with `--kind`, `--verdict` and
+`--since` to narrow it. **These are people's real posts and the repo is
+public.** Every case is marked `needsParaphrase: true` and carries a warning;
+rewrite its text in your own words, keeping what made it hard, before it goes
+anywhere near a fixture, and drop the marker only then. So the tool writes
+nothing by default, refuses a path inside the checkout, and leaves out who said
+it (no DID, handle or link: `source` names the row, for `npm run review`).
+People on the denylist are left out too, since they asked to be left alone,
+unless `--include-denylisted`.
 
 ## nginx
 

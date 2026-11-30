@@ -10,7 +10,7 @@
  *   sessionStorage "poe:nudged"      "1" once the nudge bubble has shown this visit
  */
 
-import { MAX_ANSWER_TEXT } from './client';
+import { MAX_ANSWER_TEXT, MAX_SELECTION } from './client';
 
 export interface KeyValueStore {
   get(key: string): string | null;
@@ -162,7 +162,9 @@ export const NOTE_CODES: readonly NoteCode[] = [
 ];
 
 export type TranscriptEntry =
-  | { role: 'you'; text: string; quote?: string }
+  // `selection`: the context the question went with (a highlight, a guide section, the
+  // explainer it followed), so "try again" can send it the same way, even from the next page
+  | { role: 'you'; text: string; quote?: string; selection?: string }
   // `canned`: written ahead of time (say.ts explain), so the bot behind Poe never saw it
   | { role: 'poe'; text: string; links: string[]; canned?: true }
   | { role: 'note'; code: NoteCode; retryAfter?: number };
@@ -178,6 +180,7 @@ export function parseEntry(value: unknown): TranscriptEntry | null {
     if (typeof value.text !== 'string' || value.text.length === 0) return null;
     const entry: TranscriptEntry = { role: 'you', text: value.text.slice(0, MAX_YOU_TEXT) };
     if (typeof value.quote === 'string' && value.quote.length > 0) entry.quote = value.quote.slice(0, MAX_QUOTE);
+    if (typeof value.selection === 'string' && value.selection.length > 0) entry.selection = value.selection.slice(0, MAX_SELECTION);
     return entry;
   }
   if (value.role === 'poe') {
