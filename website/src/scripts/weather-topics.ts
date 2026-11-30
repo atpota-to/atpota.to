@@ -57,7 +57,7 @@ export const TOPICS: readonly Topic[] = [
     description:
       'how busy the atmosphere has been: new records and active accounts over the last hour, 24 hours, 7 days or 30 days, with the diversity index and the apps heard along the way.',
     card: 'trend',
-    alt: 'the last 24 hours of new records a second across the whole network as a chart, with the busiest and quietest hours marked.',
+    alt: 'the last 24 hours of active accounts across the whole network, hour by hour, as a chart, with the busiest and quietest hours marked.',
     lens: ['window', 'measure', 'unit', 'compare'],
     nudge: 'psst. ask me what a lexicon is (◕‿◕)',
   },
@@ -70,7 +70,7 @@ export const TOPICS: readonly Topic[] = [
     description:
       "the atmosphere's almanac: today's high and low, whether it's busier or quieter than usual, apps heard for the first time, a forecast for the next 12 hours, and the week as a heat map.",
     card: 'today',
-    alt: 'the last hour against usual on a barometer, and today in numbers: its range, how much was written, and how much of it came from other apps.',
+    alt: 'the last hour against usual on a barometer, by active accounts, and the last 24 hours: how many accounts were about, the quietest and busiest hour, and how many wrote with other apps.',
     lens: ['unit'],
     nudge: 'psst. ask me how the forecast works (◕‿◕)',
   },

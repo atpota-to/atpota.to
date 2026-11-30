@@ -16,6 +16,8 @@ import {
   renderSvg,
 } from '../server/og-weather.js';
 import {
+  accountHoursOf,
+  accountsTop,
   bigNumber,
   busiestOf,
   CARDS,
@@ -45,7 +47,9 @@ import {
   usualChip,
   usualOf,
   USUAL_EDGES,
+  compactAccounts,
   focusOf,
+  usualAccountsOf,
   type CardData,
   type DayHistory,
 } from '../server/og-weather-cards.js';
@@ -302,6 +306,75 @@ describe('og weather: the cards', () => {
     expect(words).not.toContain('rec/sec');
     // and without the hour's accounts, records a second as before
     expect(texts(drawCard('forecast', data({ hour: null }), art))).toEqual(expect.arrayContaining(['362', 'rec/sec']));
+  });
+
+  /** The last 24 hours' accounts, as /api/weather-history?range=day has them, and the last whole hour's against usual. */
+  function withAccounts(over: { prevSeconds?: number; usualWindows?: number } = {}): CardData {
+    const crowd = (active: number, seconds: number) => ({ seconds, active, bluesky: active - 7000, elsewhere: 7132, index: 2.25, share: 0.51, spread: 19.5 });
+    const actives = Array.from({ length: 24 }, (_, i) => Math.round(175_000 + 45_000 * Math.sin(i / 4)));
+    const accountPoints = actives.map((active, i) => ({
+      t: new Date(NOW - (24 - i) * HOUR).toISOString(),
+      // hour 3 was barely heard: its few accounts aren't a quiet hour
+      seconds: i === 3 ? 1800 : 3600,
+      active: i === 3 ? 40_000 : active,
+      bluesky: 0,
+      elsewhere: 0,
+      index: 2,
+      share: 0.5,
+      spread: 19,
+    }));
+    const accounts = {
+      seconds: 86_400,
+      prevSeconds: over.prevSeconds ?? 86_400,
+      total: crowd(1_385_197, 86_400),
+      prev: crowd(1_240_125, over.prevSeconds ?? 86_400),
+      points: accountPoints,
+      apps: [],
+    } as unknown as NonNullable<DayHistory['accounts']>;
+    const windows = over.usualWindows ?? 2;
+    const diversity = {
+      hour: '2026-10-21T11:00:00.000Z',
+      now: { index: 2, share: 0.5, spread: 19, elsewhere: 1000 },
+      days: { windows: 6, index: 2 },
+      weeks: { windows: 2, index: 2 },
+      accounts: { now: 230_000, days: { windows: 6, active: 190_000 }, weeks: { windows, active: windows ? 200_000 : 0 } },
+    };
+    const hour = { accounts: { seconds: 3600, prevSeconds: 3600, total: crowd(224_186, 3600), points: [], apps: [] } } as unknown as NonNullable<CardData['hour']>;
+    return data({ day: { ...data().day!, accounts }, almanac: { ...data().almanac!, normal: { ...NORMAL, diversity } }, hour });
+  }
+
+  it('draws the trend, the almanac and the comparison with usual by accounts when the station counted them', async () => {
+    const art = await cardArt();
+    const d = withAccounts();
+    const busiest = Math.max(...d.day!.accounts!.points.filter((p) => p.seconds === 3600).map((p) => p.active));
+    const quietest = Math.min(...d.day!.accounts!.points.filter((p) => p.seconds === 3600).map((p) => p.active));
+    expect(accountHoursOf(d.day)).toHaveLength(23);
+
+    const trend = texts(drawCard('trend', d, art));
+    expect(trend).toEqual(expect.arrayContaining(['active accounts, hour by hour', '224k', 'accounts', 'active in the last hour', `busiest hour ${compactAccounts(busiest)}`, `quietest ${compactAccounts(quietest)}`, '250k', '125k']));
+    expect(trend).not.toContain('quietest 40,000');
+    expect(trend).not.toContain('rec/sec');
+
+    const today = texts(drawCard('today', d, art));
+    expect(today).toEqual(expect.arrayContaining([
+      "today's weather", '11:00 to 12:00 utc', 'busier than usual', '+15%', '230,000 active accounts, against about 200,000 at this time of the week.',
+      'the last 24 hours', 'quietest to busiest hour, active accounts', 'active accounts', '1.4 million', 'wrote with other apps', '7,132', 'against the day before', '+12%',
+    ]));
+    expect(today).not.toContain('new records');
+    // the day before heard much less of itself: no comparison, accounts don't scale with time
+    expect(texts(drawCard('today', withAccounts({ prevSeconds: 60_000 }), art))).not.toContain('against the day before');
+    // no weeks yet: the days before
+    expect(usualAccountsOf(withAccounts({ usualWindows: 0 }).almanac!.normal)).toMatchObject({ active: 230_000, usual: 190_000, when: 'for this time of day' });
+
+    // the default card's comparison goes by accounts under its accounts, not by records (+25%)
+    expect(texts(drawCard('forecast', d, art))).toEqual(expect.arrayContaining(['224k', 'active in the last hour', '+15% busier than usual']));
+    for (const name of ['trend', 'today', 'forecast'] as const) expect(pngSize(await renderPng(drawCard(name, d, art)!)), name).toEqual({ width: 1200, height: 630 });
+  });
+
+  it('gives the accounts chart a round top above the busiest hour', () => {
+    expect(accountsTop(219_921)).toBe(250_000);
+    expect(accountsTop(9_000)).toBe(10_000);
+    expect(accountsTop(0)).toBeGreaterThan(0);
   });
 
   it('keeps the default card to a glance: one number, the condition, how it compares, where to look', async () => {

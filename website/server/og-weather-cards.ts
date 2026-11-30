@@ -4,16 +4,21 @@
  * there are no numbers to show.
  *
  *   forecast  the report's header as a card, kept to a glance: active accounts over the last
- *             hour (else new records a second), the condition and how it compares with usual,
- *             a sky that clouds over with the diversity index, and Poe on its hill
- *   trend     the last 24 hours of new records a second as a chart, with the busiest and
- *             quietest hours marked
+ *             hour (else new records a second), the condition and how it compares with usual
+ *             (by accounts, else records), a sky that clouds over with the diversity index,
+ *             and Poe on its hill
+ *   trend     the last 24 hours of active accounts hour by hour as a chart (else new records
+ *             a second), with the busiest and quietest hours marked
  *   mix       who else is in the sky: the diversity index on its scale, and the apps outside
  *             Bluesky with the most active accounts over the last 24 hours (busiestOf); with
  *             `app`, that app on its own above them (a new one, or one of the day's), so a
  *             post about one app shows it
- *   today     the almanac: the last hour against usual on the barometer, today's range with
- *             the last hour on it, and today's totals
+ *   today     the almanac: the last hour against usual on the barometer (active accounts in
+ *             the last whole hour, else records a second), and the last 24 hours' accounts
+ *             (else today's records since midnight)
+ *
+ * Accounts first, records when the station's accounts didn't come: an account is somebody
+ * (or some bot) about, where a million records can be one account's import.
  *   hosts     where the atmosphere lives: the share of accounts on independent pds hosts,
  *             the hosting diversity on its scale, and the biggest independent hosts
  *   migration accounts moving house: out of bluesky over the last week, day by day, back in
@@ -34,7 +39,7 @@
  */
 
 import { conditionFor, diversityLevel, hostingLevel, type Condition, type DiversityLevel, type HostingLevel, type Reading } from './atmosphere.js';
-import { NEW_APPS, type NewApps, type Normal, type Today } from './weather-almanac.js';
+import { ACCOUNTS_HEARD, NEW_APPS, type NewApps, type Normal, type Today } from './weather-almanac.js';
 import type { Accounts } from './weather-accounts.js';
 import type { App as HistoryApp, Point } from './weather-history.js';
 import { BLUESKY, type HostHistory, type IdentityDay } from './weather-hosts.js';
@@ -193,6 +198,20 @@ export interface Usual {
   usual: number;
 }
 
+/** How a ratio to usual reads (weather-almanac.ts usualText): "much busier than usual" ... "much quieter than usual". */
+export function howUsual(ratio: number): string {
+  const [muchQuieter, quieter, busier, muchBusier] = USUAL_EDGES;
+  return ratio >= muchBusier
+    ? 'much busier than usual'
+    : ratio >= busier
+      ? 'busier than usual'
+      : ratio <= muchQuieter
+        ? 'much quieter than usual'
+        : ratio <= quieter
+          ? 'quieter than usual'
+          : 'about as busy as usual';
+}
+
 /**
  * The last hour against usual (weather-almanac.ts usualText), without a time zone: a card is
  * for everyone, so "for this time of the week" rather than "for a tuesday afternoon". Null
@@ -207,18 +226,34 @@ export function usualOf(normal: Normal | undefined): Usual | null {
   const rate = normal.now.creates / normal.now.seconds;
   const usual = base.creates / base.seconds;
   const ratio = usual > 0 ? rate / usual : 1;
-  const [muchQuieter, quieter, busier, muchBusier] = USUAL_EDGES;
-  const how =
-    ratio >= muchBusier
-      ? 'much busier than usual'
-      : ratio >= busier
-        ? 'busier than usual'
-        : ratio <= muchQuieter
-          ? 'much quieter than usual'
-          : ratio <= quieter
-            ? 'quieter than usual'
-            : 'about as busy as usual';
-  return { ratio, how, when: basis === 'weeks' ? 'for this time of the week' : 'for this time of day', rate, usual };
+  return { ratio, how: howUsual(ratio), when: basis === 'weeks' ? 'for this time of the week' : 'for this time of day', rate, usual };
+}
+
+export interface UsualAccounts {
+  /** The last whole hour's active accounts over usual's. */
+  ratio: number;
+  how: string;
+  when: string;
+  /** The start of that hour. */
+  hour: string;
+  active: number;
+  usual: number;
+}
+
+/**
+ * The last whole hour's active accounts against the same hour on the days or weeks before
+ * (weather-almanac.ts readDiversity), the same way usualOf goes by records: the weeks when
+ * there are any, else the days. Only hours the station heard nearly whole stand on either
+ * side (ACCOUNTS_HEARD); null when there's nothing to stand it against.
+ */
+export function usualAccountsOf(normal: Normal | undefined): UsualAccounts | null {
+  const d = normal?.diversity;
+  const a = d?.accounts;
+  if (!d || !a || !(a.now > 0)) return null;
+  const basis = a.weeks.windows > 0 ? 'weeks' : a.days.windows > 0 ? 'days' : null;
+  if (!basis || !(a[basis].active > 0)) return null;
+  const ratio = a.now / a[basis].active;
+  return { ratio, how: howUsual(ratio), when: basis === 'weeks' ? 'for this time of the week' : 'for this time of day', hour: d.hour, active: a.now, usual: a[basis].active };
 }
 
 export interface Hour {
@@ -230,6 +265,21 @@ export interface Hour {
 /** The last 24 hours, an hour a point, as rates; hours the station barely heard are left out. */
 export function hoursOf(day: DayHistory | null): Hour[] {
   return (day?.points ?? []).filter((p) => p.seconds >= 120).map((p) => ({ t: Date.parse(p.t), rate: p.creates / p.seconds }));
+}
+
+export interface AccountHour {
+  t: number;
+  /** Different accounts that wrote anything that hour. */
+  active: number;
+}
+
+/**
+ * The last 24 hours' active accounts, an hour a point. Only hours heard nearly whole
+ * (ACCOUNTS_HEARD): a rate scales up to a whole hour, a count of accounts doesn't, so an
+ * hour the station half missed would read as a quiet one.
+ */
+export function accountHoursOf(day: DayHistory | null): AccountHour[] {
+  return (day?.accounts?.points ?? []).filter((p) => p.seconds >= ACCOUNTS_HEARD && p.active > 0).map((p) => ({ t: Date.parse(p.t), active: p.active }));
 }
 
 /** "224k": active accounts as the page's header writes them (weather-headline.ts bigAmount). */
@@ -550,11 +600,12 @@ function forecast(d: CardData, art: Art): El | null {
   if (!now) return null;
   const condition = d.now?.condition ?? conditionFor(now.rate);
   const mix = mixOf(d);
-  const usual = usualOf(d.almanac?.normal);
   const sky = { w: CARD_WIDTH - 56, h: CARD_HEIGHT - 56 };
   const [word, rest] = CONDITION_TEXT[condition].split('. ');
   // the page leads with active accounts over the last hour, so the card does too; records a second when it has no accounts
   const active = accountsLastHour(d);
+  // and says how that compares with usual by accounts too (the last whole hour's), else by records
+  const usual = (active !== null ? usualAccountsOf(d.almanac?.normal) : null) ?? usualOf(d.almanac?.normal);
   const number = active !== null ? compactAccounts(active) : int(now.rate);
   return page(
     tile(
@@ -586,7 +637,7 @@ function forecast(d: CardData, art: Art): El | null {
 }
 
 /** "+20% busier than usual", "−9% quieter than usual", "about as busy as usual": the number says how much. */
-export function usualChip(usual: Usual): string {
+export function usualChip(usual: Pick<Usual, 'ratio' | 'how'>): string {
   if (usual.how.startsWith('about')) return usual.how;
   return `${changeText(usual.ratio)} ${usual.how.replace('much ', '')}`;
 }
@@ -616,19 +667,34 @@ export function chartTop(max: number): number {
   return Math.max(step, Math.ceil((max * 1.08) / step) * step);
 }
 
+/** The same for accounts, which run to hundreds of thousands an hour: half a power of ten at a time (250k over 220k). */
+export function accountsTop(max: number): number {
+  const step = Math.max(1, 10 ** Math.floor(Math.log10(Math.max(1, max))) / 2);
+  return Math.max(step, Math.ceil((max * 1.08) / step) * step);
+}
+
 function dot(cx: number, cy: number, color: string, size = 22): El {
   return h({ position: 'absolute', left: cx - size / 2, top: cy - size / 2, width: size, height: size, borderRadius: 999, background: C.card, border: `6px solid ${color}` });
 }
 
+/**
+ * The last 24 hours hour by hour: active accounts each hour (who was about), else new records
+ * a second (how hard they wrote) when the station's accounts didn't come.
+ */
 function trend(d: CardData, art: Art): El | null {
-  const hours = hoursOf(d.day);
+  const accountHours = accountHoursOf(d.day);
+  const byAccounts = accountHours.length >= 6;
+  // the chart draws either as values over time: accounts in an hour, or records a second
+  const hours: Hour[] = byAccounts ? accountHours.map((p) => ({ t: p.t, rate: p.active })) : hoursOf(d.day);
   if (hours.length < 6) return null;
+  const fmt = byAccounts ? compactAccounts : int;
   const now = recordsNow(d);
+  const lastHour = accountsLastHour(d);
   const busiest = hours.reduce((a, b) => (b.rate > a.rate ? b : a));
   const quietest = hours.reduce((a, b) => (b.rate < a.rate ? b : a));
   const W = 1144 - 100;
   const H = 300;
-  const top = chartTop(busiest.rate);
+  const top = byAccounts ? accountsTop(busiest.rate) : chartTop(busiest.rate);
   const chart = trendChart(hours, d.at - 24 * 3600_000, d.at, W, H, top);
   const at = (p: Hour) => chart.pts.find((q) => q.p === p)!;
   const hi = at(busiest);
@@ -656,9 +722,17 @@ function trend(d: CardData, art: Art): El | null {
         h(
           { flexDirection: 'column' },
           masthead(art, 'the last 24 hours', C.brown, { background: C.bg }),
-          h({ fontSize: 46, fontWeight: 700, marginTop: 22, letterSpacing: '-0.02em' }, 'new records a second, every app'),
+          h({ fontSize: 46, fontWeight: 700, marginTop: 22, letterSpacing: '-0.02em' }, byAccounts ? 'active accounts, hour by hour' : 'new records a second, every app'),
         ),
-        now
+        byAccounts
+          ? lastHour !== null
+            ? h(
+                { flexDirection: 'column', alignItems: 'flex-end' },
+                h({ alignItems: 'flex-end', gap: 10 }, big(compactAccounts(lastHour), 104, { color: C.bsky }), h({ fontSize: 30, fontWeight: 700, color: C.bsky, paddingBottom: 8 }, 'accounts')),
+                h({ fontSize: 26, color: C.soft, marginTop: 8 }, 'active in the last hour'),
+              )
+            : null
+          : now
           ? h(
               { flexDirection: 'column', alignItems: 'flex-end' },
               h({ alignItems: 'flex-end', gap: 10 }, big(int(now.rate), 104, { color: C.bsky }), h({ fontSize: 30, fontWeight: 700, color: C.bsky, paddingBottom: 8 }, 'rec/sec')),
@@ -669,12 +743,12 @@ function trend(d: CardData, art: Art): El | null {
       h(
         { position: 'relative', width: W, height: H, marginTop: 'auto' },
         svgImage(chart.svg, W, H, { position: 'absolute', left: 0, top: 0 }),
-        h({ position: 'absolute', left: 8, top: chart.y(top) + 4, fontSize: 20, color: C.muted }, int(top)),
-        h({ position: 'absolute', left: 8, top: chart.y(top / 2) + 4, fontSize: 20, color: C.muted }, int(top / 2)),
+        h({ position: 'absolute', left: 8, top: chart.y(top) + 4, fontSize: 20, color: C.muted }, fmt(top)),
+        h({ position: 'absolute', left: 8, top: chart.y(top / 2) + 4, fontSize: 20, color: C.muted }, fmt(top / 2)),
         dot(hi.x, hi.y, C.bsky),
-        label(hi, `busiest hour ${int(busiest.rate)}`, true, C.bsky),
+        label(hi, `busiest hour ${fmt(busiest.rate)}`, true, C.bsky),
         quietest !== busiest ? dot(lo.x, lo.y, C.skin) : null,
-        quietest !== busiest ? label(lo, `quietest ${int(quietest.rate)}`, lo.y < H - 70 ? false : true, C.brown) : null,
+        quietest !== busiest ? label(lo, `quietest ${fmt(quietest.rate)}`, lo.y < H - 70 ? false : true, C.brown) : null,
         busiest !== hours.at(-1) && quietest !== hours.at(-1) ? dot(last.x, last.y, C.ink, 18) : null,
       ),
       h(
@@ -888,66 +962,139 @@ function todayRow(label: string, value: string, first = false): El {
 const TODAY_TINT = mixColor(C.bsky, C.card, 0.1);
 const TODAY_RULE = 'rgba(26, 115, 201, 0.16)';
 
+/** The last 24 hours' accounts, for the almanac's right-hand panel (the station's sketches, /api/weather-history?range=day). */
+export interface DayAccounts {
+  active: number;
+  /** Accounts that wrote with other apps. */
+  elsewhere: number;
+  /** Against the 24 hours before, when the station heard both about as well (as the page compares accounts); else null. */
+  change: number | null;
+}
+
+export function dayAccountsOf(d: CardData): DayAccounts | null {
+  const a = d.day?.accounts;
+  if (!a || !(a.seconds > 0) || !(a.total.active > 0)) return null;
+  const p = a.prev;
+  const even = !!p && p.active > 0 && p.seconds >= a.seconds * 0.9 && p.seconds <= a.seconds * 1.1;
+  return { active: a.total.active, elsewhere: a.total.elsewhere, change: even ? a.total.active / p!.active : null };
+}
+
+/** "15:00 to 16:00 utc": the clock hour that starts at `iso`. */
+function hourSpan(iso: string): string {
+  return `${utcClock(iso)} to ${utcClock(new Date(Date.parse(iso) + 3600_000).toISOString())} utc`;
+}
+
+/** The quietest and busiest of the hours, with a bar between them and when each was. */
+function rangeBlock(caption: string, low: { value: string; when: string }, high: { value: string; when: string }, marginTop: number | string): El {
+  return h(
+    { flexDirection: 'column', marginTop },
+    h({ fontSize: 22, color: C.soft }, caption),
+    h(
+      { alignItems: 'center', gap: 14, marginTop: 10 },
+      h({ fontSize: 30, fontWeight: 700 }, low.value),
+      h({ flex: 1, height: 16, borderRadius: 8, backgroundImage: `linear-gradient(90deg, ${mixColor(C.bsky, C.card, 0.2)}, ${C.bsky})` }),
+      h({ fontSize: 30, fontWeight: 700 }, high.value),
+    ),
+    h({ justifyContent: 'space-between', fontSize: 20, color: C.muted, marginTop: 6 }, h({}, low.when), h({}, high.when)),
+  );
+}
+
 /**
- * The almanac, in two panels like the mix card: on the left the last hour against usual
- * (the barometer and how far off), on the right today in numbers (its range, how much was
- * written, how much of it elsewhere, and how many apps were new).
+ * The almanac, in two panels like the mix card. On the left, the last hour against usual:
+ * by active accounts (the last whole hour, against the same hour on the days or weeks
+ * before), else by records a second. On the right, the last 24 hours by accounts (how many
+ * were about, its quietest and busiest hour, how many wrote with other apps, against the day
+ * before), else today in records since midnight; and how many apps were new.
  */
 function today(d: CardData, art: Art): El | null {
+  const people = usualAccountsOf(d.almanac?.normal);
   const usual = usualOf(d.almanac?.normal);
   const t = d.almanac?.today;
-  if (!usual && !t) return null;
+  const day = dayAccountsOf(d);
+  if (!people && !usual && !t && !day) return null;
   const fresh = d.almanac?.newApps && !d.almanac.newApps.warmingUp ? d.almanac.newApps.apps.length : null;
-  const range = t?.high && t.low ? { low: t.low, high: t.high } : null;
-  const rows: Array<[string, string]> = [];
-  if (t) rows.push(['new records', bigNumber(t.creates)]);
-  if (t && t.creates > 0) rows.push(['from other apps', `${((100 * t.elsewhere) / t.creates).toFixed(2)}%`]);
   // The almanac lists at most NEW_APPS, from the last 24 hours: a full list is "20+".
-  if (fresh) rows.push(['new apps, last 24 hours', fresh >= NEW_APPS ? `${NEW_APPS}+` : String(fresh)]);
-  const right = range || rows.length;
-  const left = right ? 600 : 1144;
+  const newApps: Array<[string, string]> = fresh ? [['new apps, last 24 hours', fresh >= NEW_APPS ? `${NEW_APPS}+` : String(fresh)]] : [];
+
+  const right = (() => {
+    if (day) {
+      const hours = accountHoursOf(d.day);
+      const busiest = hours.length >= 2 ? hours.reduce((a, b) => (b.active > a.active ? b : a)) : null;
+      const quietest = hours.length >= 2 ? hours.reduce((a, b) => (b.active < a.active ? b : a)) : null;
+      const at = (p: AccountHour) => utcClock(new Date(p.t).toISOString());
+      return {
+        title: 'the last 24 hours',
+        sub: 'who was about',
+        range: busiest && quietest && busiest !== quietest
+          ? rangeBlock('quietest to busiest hour, active accounts', { value: compactAccounts(quietest.active), when: at(quietest) }, { value: compactAccounts(busiest.active), when: at(busiest) }, 'auto')
+          : null,
+        rows: [
+          ['active accounts', bigNumber(day.active)],
+          ['wrote with other apps', int(day.elsewhere)],
+          ...(day.change !== null ? [['against the day before', changeText(day.change)]] : []),
+          ...newApps,
+        ] as Array<[string, string]>,
+      };
+    }
+    const rows: Array<[string, string]> = [];
+    if (t) rows.push(['new records', bigNumber(t.creates)]);
+    if (t && t.creates > 0) rows.push(['from other apps', `${((100 * t.elsewhere) / t.creates).toFixed(2)}%`]);
+    rows.push(...newApps);
+    const range = t?.high && t.low ? { low: t.low, high: t.high } : null;
+    return {
+      title: 'today in numbers',
+      sub: 'since midnight utc',
+      range: range
+        ? rangeBlock('quietest to busiest minute, rec/sec', { value: int(range.low.perSecond), when: utcClock(range.low.minute) }, { value: int(range.high.perSecond), when: utcClock(range.high.minute) }, 'auto')
+        : null,
+      rows,
+    };
+  })();
+  const hasRight = right.range || right.rows.length;
+  const left = hasRight ? 600 : 1144;
+
+  const lastHour = people
+    ? {
+        when: hourSpan(people.hour),
+        how: people.how,
+        ratio: people.ratio,
+        // usual is an average of a few hours, so "about 207,000", not "about 206,966"
+        line: `${int(people.active)} active accounts, against about ${int(Number(people.usual.toPrecision(3)))} ${people.when.replace('for ', 'at ')}.`,
+      }
+    : usual
+      ? {
+          when: 'the last hour',
+          how: usual.how,
+          ratio: usual.ratio,
+          line: `${int(usual.rate)} new records a second, against about ${int(usual.usual)} ${usual.when.replace('for ', 'at ')}.`,
+        }
+      : null;
+
   return page(
     tile(
       { width: left, height: 574, background: C.paper, padding: '42px 50px 36px' },
-      masthead(art, 'today so far', C.brown, { background: C.bg }),
-      h({ fontSize: 24, color: C.muted, marginTop: 'auto' }, 'the last hour'),
+      masthead(art, "today's weather", C.brown, { background: C.bg }),
+      h({ fontSize: 24, color: C.muted, marginTop: 'auto' }, lastHour?.when ?? 'the last hour'),
       h(
-        { fontSize: usual ? 56 : 40, fontWeight: 700, lineHeight: 1.02, letterSpacing: '-0.02em', marginTop: 4 },
-        usual ? usual.how : 'still learning what usual looks like',
+        { fontSize: lastHour ? 56 : 40, fontWeight: 700, lineHeight: 1.02, letterSpacing: '-0.02em', marginTop: 4 },
+        lastHour ? lastHour.how : 'still learning what usual looks like',
       ),
       h(
         { alignItems: 'center', gap: 26, marginTop: 22 },
-        svgImage(gaugeSvg(usual?.ratio ?? null), 220, 121),
-        usual ? big(changeText(usual.ratio), 76, { color: C.bsky }) : null,
+        svgImage(gaugeSvg(lastHour?.ratio ?? null), 220, 121),
+        lastHour ? big(changeText(lastHour.ratio), 76, { color: C.bsky }) : null,
       ),
-      usual
-        ? h(
-            { fontSize: 24, color: C.soft, marginTop: 18, lineHeight: 1.35 },
-            `${int(usual.rate)} new records a second, against about ${int(usual.usual)} ${usual.when.replace('for ', 'at ')}.`,
-          )
-        : null,
+      lastHour ? h({ fontSize: 24, color: C.soft, marginTop: 18, lineHeight: 1.35 }, lastHour.line) : null,
       h({ marginTop: 20 }, footer(d)),
     ),
-    right
+    hasRight
       ? tile(
           { width: 1144 - left - 16, height: 574, background: TODAY_TINT, padding: '40px 40px 30px' },
-          h({ fontSize: 30, fontWeight: 700, color: C.bsky }, 'today in numbers'),
-          h({ fontSize: 22, color: C.soft, marginTop: 4 }, 'since midnight utc'),
-          range
-            ? h(
-                { flexDirection: 'column', marginTop: 'auto' },
-                h({ fontSize: 22, color: C.soft }, 'quietest to busiest minute, rec/sec'),
-                h(
-                  { alignItems: 'center', gap: 14, marginTop: 10 },
-                  h({ fontSize: 30, fontWeight: 700 }, int(range.low.perSecond)),
-                  h({ flex: 1, height: 16, borderRadius: 8, backgroundImage: `linear-gradient(90deg, ${mixColor(C.bsky, C.card, 0.2)}, ${C.bsky})` }),
-                  h({ fontSize: 30, fontWeight: 700 }, int(range.high.perSecond)),
-                ),
-                h({ justifyContent: 'space-between', fontSize: 20, color: C.muted, marginTop: 6 }, h({}, utcClock(range.low.minute)), h({}, utcClock(range.high.minute))),
-              )
-            : null,
-          rows.length
-            ? h({ flexDirection: 'column', marginTop: range ? 22 : 'auto' }, ...rows.map(([label, value], i) => todayRow(label, value, i === 0)))
+          h({ fontSize: 30, fontWeight: 700, color: C.bsky }, right.title),
+          h({ fontSize: 22, color: C.soft, marginTop: 4 }, right.sub),
+          right.range,
+          right.rows.length
+            ? h({ flexDirection: 'column', marginTop: right.range ? 22 : 'auto' }, ...right.rows.map(([label, value], i) => todayRow(label, value, i === 0)))
             : null,
         )
       : null,

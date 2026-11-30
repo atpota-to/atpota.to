@@ -210,9 +210,30 @@ describe('the diversity index against usual', () => {
       now: { index: 2, share: 1, spread: 4, elsewhere: 1000 },
       days: { windows: 1, index: 1 },
       weeks: { windows: 1, index: 1 },
+      accounts: { now: 100_000, days: { windows: 1, active: 100_000 }, weeks: { windows: 1, active: 100_000 } },
     });
     expect(asked[0]).toContain('period=eq.hour&t=in.(2026-11-03T16:00:00.000Z,2026-11-02T16:00:00.000Z,');
     expect(asked.every((q) => !q.includes('sketch,') && !q.includes(',sketch'))).toBe(true); // counts only, no sketches to merge
+  });
+
+  it("counts the hours' active accounts only where each was heard nearly whole", async () => {
+    const { db: d } = db(
+      [
+        everyone(0, 210_000, 1000),
+        everyone(1, 190_000, 500),
+        everyone(2, 170_000, 500, 3000), // heard 83%: its index stands, its accounts don't
+        everyone(3, 200_000, 500, 3300), // heard 92%: both
+        everyone(7, 180_000, 1000),
+      ],
+      [...apps(0, 1000), ...apps(1, 500), ...apps(2, 500), ...apps(3, 500), ...apps(7, 1000)],
+    );
+    const got = await readDiversity(d, NOW);
+    expect(got?.days.windows).toBe(3);
+    expect(got?.accounts).toEqual({ now: 210_000, days: { windows: 2, active: 195_000 }, weeks: { windows: 1, active: 180_000 } });
+    // the last whole hour heard only most of the way: the index, but no accounts to stand against usual
+    const partly = await readDiversity(db([everyone(0, 150_000, 1000, 3000), everyone(1, 190_000, 500)], [...apps(0, 1000), ...apps(1, 500)]).db, NOW);
+    expect(partly?.now.index).toBeGreaterThan(0);
+    expect(partly && 'accounts' in partly).toBe(false);
   });
 
   it('has nothing to say when the last whole hour was not heard', async () => {
@@ -230,7 +251,13 @@ describe('the diversity index against usual', () => {
     const h = createAlmanacHandlers({ fetch, now: () => NOW, env: () => ({}), log: () => undefined });
     const body = (await (await get(h)).json()) as Record<string, any>;
     expect(body.normal.weeks.windows).toBe(2);
-    expect(body.normal.diversity).toEqual({ hour: '2026-11-03T16:00:00.000Z', now: { index: 2, share: 1, spread: 4, elsewhere: 1000 }, days: { windows: 0, index: 0 }, weeks: { windows: 0, index: 0 } });
+    expect(body.normal.diversity).toEqual({
+      hour: '2026-11-03T16:00:00.000Z',
+      now: { index: 2, share: 1, spread: 4, elsewhere: 1000 },
+      days: { windows: 0, index: 0 },
+      weeks: { windows: 0, index: 0 },
+      accounts: { now: 100_000, days: { windows: 0, active: 0 }, weeks: { windows: 0, active: 0 } },
+    });
     const without = (await (await get(createAlmanacHandlers({ fetch: supabase().fetch, now: () => NOW, env: () => ({}), log: () => undefined }))).json()) as Record<string, any>;
     expect(without.normal.weeks.windows).toBe(2);
     expect('diversity' in without.normal).toBe(false);
