@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { arrivalRows, backfill, BLUESKY, bulkRun, daysOf, floodStart, hostsBefore, hostsOnDay, moveRows, parseArgs, plateauOf, PlcHistory, plcRow, readExport } from '../src/backfill-hosts.js';
+import { KeySet } from '../src/keyset.js';
 import { handleOfOp, hostOfOp, isCustomHandle, sideOf, slimEntry } from '../src/plc.js';
 
 const BSKY = 'amanita.us-east.host.bsky.network';
@@ -514,4 +515,98 @@ test('bulk: a run is judged once it is over and the host has had ten minutes to 
   // a gap of over a minute splits runs, and a short one is never judged
   assert.equal(day(on('goodmkt.id', '06:00:00', [...cumulative(Array(9).fill(1)), ...cumulative(Array(9).fill(1)).map((x) => x + 200)])).signalsOf(0).created_bulk, 0);
   assert.equal(plateauOf(Array.from({ length: 100 }, (_, i) => i * 1000)), null);
+});
+
+// ---------- compact: the station's count of today, on a day the directory rewrites accounts in bulk ----------
+
+const BSKY2 = 'morel.us-east.host.bsky.network';
+
+test('PlcHistory compact: an identity only updated on Bluesky\'s hosts is a key, not a record, until it does something else', () => {
+  const h = new PlcHistory({ from: '2026-11-30', days: 1, relayHosts: new Set([BSKY, BSKY2, 'blacksky.app']), compact: true });
+  for (let i = 0; i < 2000; i++) h.add(op(`did:plc:quiet${i}`, `2026-11-30T01:00:${String(i % 60).padStart(2, '0')}.000Z`, i % 2 ? BSKY : BSKY2));
+  // and again, on another of Bluesky's hosts: still nothing to keep
+  for (let i = 0; i < 2000; i += 7) h.add(op(`did:plc:quiet${i}`, '2026-11-30T02:00:00.000Z', BSKY));
+  assert.equal(h.dids.size, 0);
+  assert.equal(h.quiet.size, 2000);
+  assert.equal(h.signalsOf(0).ops, 2000 + Math.ceil(2000 / 7));
+  assert.deepEqual(h.needsAudit(), []);
+  // one of them moves out later the same day: a move, as it would be had it been kept whole
+  h.add(op('did:plc:quiet42', '2026-11-30T03:00:00.000Z', 'blacksky.app'));
+  assert.equal(h.dids.size, 1);
+  const s = h.signalsOf(0);
+  assert.equal(s.moved_out, 1);
+  assert.deepEqual(s.moves, { [BLUESKY]: { 'blacksky.app': 1 } });
+  assert.deepEqual(s.destinations, { 'blacksky.app': 1 });
+  // and its history is still worth reading, to see where it was before today
+  assert.deepEqual(h.needsAudit(), ['did:plc:quiet42']);
+  // a sign-up, a new account on an independent host and an account the directory has elsewhere are records as ever
+  const withDirectory = new PlcHistory({ from: '2026-11-30', days: 1, relayHosts: new Set([BSKY, 'blacksky.app']), compact: true, livedOn: (did) => (did === 'did:plc:back' ? 'blacksky.app' : null) });
+  withDirectory.add(op('did:plc:new', '2026-11-30T01:00:00.000Z', BSKY, { prev: null }));
+  withDirectory.add(op('did:plc:back', '2026-11-30T01:00:01.000Z', BSKY));
+  withDirectory.add(op('did:plc:there', '2026-11-30T01:00:02.000Z', 'blacksky.app'));
+  assert.equal(withDirectory.dids.size, 3);
+  assert.equal(withDirectory.quiet.size, 0);
+  assert.deepEqual(withDirectory.needsAudit().sort(), ['did:plc:back', 'did:plc:there']);
+});
+
+test('PlcHistory compact: past what the keys hold, an identity is forgotten rather than kept as a record', () => {
+  const h = new PlcHistory({ from: '2026-11-30', days: 1, relayHosts: new Set([BSKY]), compact: true, quiet: new KeySet({ slots: 8, maxSlots: 8 }) });
+  for (let i = 0; i < 10; i++) h.add(op(`did:plc:flood${i}`, '2026-11-30T01:00:00.000Z', BSKY));
+  assert.equal(h.quiet.size, 6);
+  assert.equal(h.forgotten, 4);
+  assert.equal(h.dids.size, 0);
+  assert.equal(h.signalsOf(0).ops, 10);
+});
+
+test('PlcHistory compact: counts the same day, and asks for the same histories, as keeping every identity whole', () => {
+  // a small generator with a seed, so a failure can be run again
+  let seed = 20261130;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  };
+  const pick = (list) => list[Math.floor(rand() * list.length)];
+  const listed = [BSKY, BSKY2, 'blacksky.app', 'eurosky.social'];
+  const relay = new Set(listed);
+  const before = (did) => pick.call(null, [BSKY, BSKY, 'blacksky.app', 'eurosky.social', 'pds.test'].slice((did.length + did.charCodeAt(did.length - 1)) % 3));
+  const inDirectory = (did) => (did.endsWith('7') ? 'eurosky.social' : null);
+  for (let round = 0; round < 20; round++) {
+    const whole = new PlcHistory({ from: '2026-11-30', days: 1, relayHosts: relay, livedOn: inDirectory });
+    const compact = new PlcHistory({ from: '2026-11-30', days: 1, relayHosts: relay, livedOn: inDirectory, compact: true });
+    const born = new Set();
+    const said = new Map();
+    const earlier = new Map();
+    const audited = new Set();
+    for (let n = 0; n < 1500; n++) {
+      const did = `did:plc:r${round}n${Math.floor(rand() * 400)}`;
+      const first = !said.has(did);
+      // mostly updates on Bluesky's hosts, as on the day this is for; now and then anything else
+      const kind = rand();
+      const host = kind < 0.7 ? pick([BSKY, BSKY2]) : kind < 0.9 ? pick(['blacksky.app', 'eurosky.social']) : kind < 0.96 ? 'pds.test' : null;
+      const genesis = first && host !== null && rand() < 0.25;
+      if (genesis) born.add(did);
+      const at = new Date(Date.parse('2026-11-30T00:00:00Z') + n * 50_000 + Math.floor(rand() * 1000)).toISOString();
+      const entry = raw(did, at, host, { prev: genesis ? null : 'x', handle: rand() < 0.1 ? null : rand() < 0.2 ? 'me.example' : `${did.slice(8)}.bsky.social`, type: host === null ? 'plc_tombstone' : 'plc_operation' });
+      said.set(did, [...(said.get(did) ?? []), entry]);
+      whole.add(slimEntry(entry));
+      compact.add(slimEntry(entry));
+      if (n % 100 === 99 || n === 1499) {
+        const wanted = whole.needsAudit().sort();
+        assert.deepEqual(compact.needsAudit().sort(), wanted, `round ${round}, after ${n + 1} operations`);
+        for (const did2 of wanted.filter((d) => !audited.has(d))) {
+          audited.add(did2);
+          // the directory's own history of it: where it was before today (unless it was made today), then today
+          if (!born.has(did2) && !earlier.has(did2)) earlier.set(did2, raw(did2, '2026-01-01T00:00:00.000Z', before(did2), { prev: null }));
+          const log = audit([...(earlier.has(did2) ? [earlier.get(did2)] : []), ...said.get(did2)]);
+          whole.fromAudit(did2, log);
+          compact.fromAudit(did2, log);
+        }
+      }
+    }
+    whole.endRuns();
+    compact.endRuns();
+    assert.deepEqual(compact.signalsOf(0), whole.signalsOf(0), `round ${round}`);
+    assert.ok(compact.dids.size < whole.dids.size, 'and keeps fewer records doing it');
+    assert.ok(whole.signalsOf(0).moved_out > 0 && whole.signalsOf(0).moved_in > 0, 'the rounds have moves both ways in them');
+  }
 });

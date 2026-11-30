@@ -61,7 +61,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { didKey } from './host-activity.js';
 import { fetchHosts, isBlueskyHost, isHostname, summarizeHosts, DEFAULT_RELAY } from './hosts.js';
+import { KeySet } from './keyset.js';
 import { auditLog, exportPage, isCustomHandle, sideOf } from './plc.js';
 import { supabaseRest } from './supabase.js';
 
@@ -286,8 +288,19 @@ export class PlcHistory {
    * `livedOn(did)`: the independent host the station's directory has an account on, or null
    * (host-activity.js). With it, an account that names one of Bluesky's hosts while the directory
    * has it elsewhere has its history read, so a move back to Bluesky's hosts is seen (needsAudit).
+   *
+   * `compact`, for the station's count of today (plc-watch.js): an identity whose only
+   * operations so far are updates naming one of Bluesky's hosts, with nothing to audit, is
+   * kept as a key in `quiet` (keyset.js, 8 bytes) rather than a record in `dids` (a couple of
+   * hundred). That's nearly every identity on a day the directory rewrites accounts in bulk,
+   * and none of them count for anything until they do something else, when they come back
+   * as a record on "one of Bluesky's hosts" (`quietHost`: which one never matters to a move).
+   * The signals and the audits come out the same either way (test/backfill-hosts.test.js).
+   * Once `quiet` is full, more of them aren't remembered at all (`forgotten`): one that then
+   * moved to an independent host later the same day wouldn't be counted as a move. It leaves
+   * them out of `dids`, so not with `deltas` or needsAudit's `movesBack`, which the backfill uses.
    */
-  constructor({ from, days, relayHosts, livedOn = null }) {
+  constructor({ from, days, relayHosts, livedOn = null, compact = false, quiet = compact ? new KeySet() : null }) {
     this.fromMs = startOfDay(from);
     this.days = days;
     this.relayHosts = relayHosts;
@@ -295,6 +308,9 @@ export class PlcHistory {
     this.hosts = [];
     this.hostIndex = new Map();
     this.dids = new Map();
+    this.quiet = quiet;
+    this.quietHost = NONE;
+    this.forgotten = 0;
     this.signals = Array.from({ length: days }, emptySignals);
     this.seen = 0;
     /** The latest operation's time (ms): the log's own clock. */
@@ -451,6 +467,20 @@ export class PlcHistory {
       }
     }
     let rec = this.dids.get(entry.did);
+    if (!rec && this.quiet) {
+      const bluesky = this.sideOfIndex(host) === 'bluesky';
+      const key = didKey(entry.did);
+      if (this.quiet.has(key)) {
+        // seen today only on Bluesky's hosts, and here it is on one again: nothing changes
+        if (bluesky) return;
+        rec = { start: null, events: [0, this.quietHost] };
+        this.dids.set(entry.did, rec);
+      } else if (bluesky && !entry.genesis && day === 0 && !this.livedOn?.(entry.did)) {
+        if (!this.quiet.add(key)) this.forgotten++;
+        else if (this.quietHost === NONE) this.quietHost = host;
+        return;
+      }
+    }
     if (!rec) {
       // created on a host nobody relays: nothing to place, unless it moves to one later
       if (entry.genesis && (host === UNLISTED || host === NONE)) return;

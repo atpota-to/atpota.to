@@ -161,3 +161,26 @@ test('waits for a census, and a failure only logs', async () => {
   await broken.poll();
   assert.deepEqual(warned, ['could not count plc']);
 });
+
+test('a day of the directory rewriting accounts on Bluesky\'s hosts: every operation counted, none kept as a record, and a move after one is still a move', async () => {
+  const stamp = (n) => new Date(Date.parse('2026-11-30T00:00:00.000Z') + n * 10).toISOString();
+  // 2,500 accounts updated on Bluesky's hosts (three pages), then one of them leaves for blacksky
+  const ops = Array.from({ length: 2500 }, (_, n) => raw(`did:plc:u${n}`, stamp(n), BSKY));
+  ops.push(raw('did:plc:u7', '2026-11-30T09:00:00.000Z', 'blacksky.app'));
+  const { fetchImpl, asked } = directory(ops, {
+    'did:plc:u7': [raw('did:plc:u7', '2025-01-01T00:00:00.000Z', BSKY, { prev: null }), raw('did:plc:u7', stamp(7), BSKY), raw('did:plc:u7', '2026-11-30T09:00:00.000Z', 'blacksky.app')],
+  });
+  const rows = [];
+  const said = [];
+  const upsert = async (table, _conflict, r) => table === 'atmosphere_plc_day' && rows.push(...r);
+  const w = createPlcWatch({ census, fetchImpl, upsert, now: () => Date.parse('2026-11-30T12:00:00Z'), log: { info: (m, f) => said.push([m, f]), warn: () => {} } });
+  await w.poll();
+  assert.equal(rows.at(-1).ops, 2501);
+  assert.equal(rows.at(-1).moved_out, 1);
+  assert.deepEqual(rows.at(-1).destinations, [{ hostname: 'blacksky.app', accounts: 1 }]);
+  assert.deepEqual(asked, ['did:plc:u7']);
+  const counted = said.find(([m]) => m === 'plc counted')[1];
+  assert.equal(counted.remembered, 1);
+  assert.equal(counted.quiet, 2500);
+  assert.equal(counted.forgotten, 0);
+});

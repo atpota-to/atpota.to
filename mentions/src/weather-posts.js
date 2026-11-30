@@ -26,7 +26,7 @@ import { isNapping } from './nap.js';
 import { faceRules } from './richtext.js';
 import { buildAnnouncement, defaultDeps as dispatchDeps, nextTid, ogContent, postUrl } from './dispatch.js';
 import {
-  MOMENT_KINDS, WEATHER_PAGES, appAccountProblem, askGate, dueMoments, enoughAccounts, evaluateWeatherDraft, isSkip, lexiconAuthority,
+  MOMENT_KINDS, WEATHER_PAGES, appAccountProblem, askGate, cardAppOf, dueMoments, enoughAccounts, evaluateWeatherDraft, isSkip, lexiconAuthority,
   maxTags, perSecond, pickMoment, postGate, skipCode, weatherPageOf, weatherPageUrl,
 } from './gates/weather.js';
 
@@ -44,6 +44,7 @@ db.exec(`
     draft_key   TEXT UNIQUE,
     draft_text  TEXT,
     page        TEXT,                      -- the report's page Poe said it's about (gates/weather.js WEATHER_PAGES), or null
+    app         TEXT,                      -- the app Poe named for that page's picture (a domain), or null
     tag_accounts TEXT,                     -- JSON [{ handle, did, displayName }]: the app accounts Poe was offered to tag
     tagged      TEXT,                      -- JSON, the same shape: the ones the post tagged (or, held, would have)
     post_text   TEXT,                      -- what was (or would have been) posted
@@ -58,7 +59,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS weather_post_status_idx ON weather_post(status);
 `);
 // Added after the table shipped; harmless when they already exist.
-for (const column of ['page', 'tag_accounts', 'tagged', 'skip_code']) {
+for (const column of ['page', 'tag_accounts', 'tagged', 'app', 'skip_code']) {
   try { db.exec(`ALTER TABLE weather_post ADD COLUMN ${column} TEXT`); }
   catch { /* column already present */ }
 }
@@ -486,9 +487,10 @@ const captured = new Map();
 
 async function captureCard(id, createdAt, moment, nowMs, deps) {
   try {
-    const card = await deps.fetchCard(freshCardUrl(WEATHER_CARD, moment.kind, nowMs, null, appOf(moment.kind, moment.subject)));
+    const app = appOf(moment.kind, moment.subject);
+    const card = await deps.fetchCard(freshCardUrl(WEATHER_CARD, moment.kind, nowMs, null, app));
     // with the row's created_at, so a card is only ever its own moment's
-    captured.set(id, { design: cardDesign(moment.kind), card, at: nowMs, createdAt });
+    captured.set(id, { design: cardDesign(moment.kind), app, card, at: nowMs, createdAt });
   } catch (err) {
     logger.warn('weather card not drawn with the moment; the post fetches its own', { id, kind: moment.kind, error: err.message });
   }
@@ -598,22 +600,25 @@ export async function weatherTick({ nowMs = Date.now(), deps = defaultDeps } = {
 /**
  * Validate and store a weather draft from the callback URL (callback.js). Returns { status, body, id? }.
  * `page` is the page of the report Poe said the post is about; one this droplet doesn't
- * know (a page newer than it, say) leaves the card on the whole report.
+ * know (a page newer than it, say) leaves the card on the whole report. `app` is the app Poe
+ * named for that page's picture; it's kept if it looks like one, and whether the card shows
+ * it is settled with the post (cardAppOf).
  */
 export function receiveWeatherDraft(body) {
   if (!isObject(body)) return { status: 400, body: { error: 'BadRequest' } };
-  const { key, momentId, text, links, page } = body;
+  const { key, momentId, text, links, page, app } = body;
   const id = typeof momentId === 'string' ? /^wx-(\d{1,15})$/.exec(momentId)?.[1] : null;
   if (typeof key !== 'string' || !key.trim() || key.length > 500 || !id || typeof text !== 'string' ||
       text.length > 10000 || (links != null && (!Array.isArray(links) || links.some((l) => typeof l !== 'string'))) ||
-      (page != null && (typeof page !== 'string' || page.length > 64))) {
+      (page != null && (typeof page !== 'string' || page.length > 64)) ||
+      (app != null && (typeof app !== 'string' || app.length > 127))) {
     return { status: 400, body: { error: 'BadRequest' } };
   }
   if (page != null && !weatherPageOf(page)) logger.warn('weather draft named a page this droplet doesn\'t know', { momentId, page });
   let claimed;
   try {
-    claimed = db.prepare(`UPDATE weather_post SET status = 'drafted', draft_key = ?, draft_text = ?, page = ?, updated_at = ?
-      WHERE id = ? AND status = 'dispatched'`).run(key.trim(), text, weatherPageOf(page), nowIso(), Number(id)).changes > 0;
+    claimed = db.prepare(`UPDATE weather_post SET status = 'drafted', draft_key = ?, draft_text = ?, page = ?, app = ?, updated_at = ?
+      WHERE id = ? AND status = 'dispatched'`).run(key.trim(), text, weatherPageOf(page), domainOf(app), nowIso(), Number(id)).changes > 0;
   } catch (err) {
     if (!/UNIQUE/i.test(err.message)) throw err;
     claimed = false;   // the same draft delivered twice
@@ -687,14 +692,18 @@ export async function handleWeatherDraft(id, deps = defaultDeps) {
   }
 
   // The card before anything is claimed: the one drawn with the moment when the post
-  // keeps its design, else a fresh one. Without it the draft stays drafted, and the
-  // next tick (settle) tries again, until CARD_WAIT_MS has passed since it came in.
+  // keeps its design and its app, else a fresh one. Without it the draft stays drafted, and
+  // the next tick (settle) tries again, until CARD_WAIT_MS has passed since it came in.
+  // The app on it: the one Poe named, if the post names it too, else a new app's moment's own.
+  const app = cardAppOf(row.app, text) ?? appOf(row.kind, row.subject);
+  if (row.app) log.app = app === row.app ? app : `${row.app} (not named in the post)`;
   let thumb;
   try {
     const kept = captured.get(id);
-    const card = kept?.createdAt === row.created_at && kept.design === cardDesign(row.kind, page)
+    const card = kept?.createdAt === row.created_at && kept.design === cardDesign(row.kind, page) &&
+      (kept.design !== 'mix' || kept.app === app)
       ? kept.card
-      : await deps.fetchCard(freshCardUrl(WEATHER_CARD, row.kind, Date.now(), page, appOf(row.kind, row.subject)));
+      : await deps.fetchCard(freshCardUrl(WEATHER_CARD, row.kind, Date.now(), page, app));
     thumb = await deps.uploadBlob(card.bytes, card.mimeType);
     captured.delete(id);
   } catch (err) {

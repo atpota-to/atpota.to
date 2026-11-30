@@ -18,7 +18,7 @@ function load(path, replacements) {
   writeFileSync(new URL(`${path}.mjs`, out), source);
   return import(new URL(`${path}.mjs`, out));
 }
-const { WeatherMoment, buildWeatherPrompt, postWeatherDraft, WEATHER_MOMENT_KINDS, WEATHER_PAGES, chosenWeatherPage } =
+const { WeatherMoment, buildWeatherPrompt, postWeatherDraft, WEATHER_MOMENT_KINDS, WEATHER_PAGES, chosenWeatherPage, chosenWeatherApp } =
   await load("lib/weather-post", [['from "./weather"', 'from "./weather.js"']]);
 const chooseWeatherPage = (await load("tools/choose_weather_page", [
   ['from "eve/tools"', `from "${stub("export const defineTool = (v) => v;")}"`],
@@ -89,7 +89,7 @@ test("sends the draft to the droplet's own callback URL, the one replies use", a
     sent = { url: String(url), options };
     return { ok: true };
   };
-  const draft = { key: "s:t", momentId: "wx-12", text: "storm warning!", links: ["https://atpota.to/weather"], page: "migration" };
+  const draft = { key: "s:t", momentId: "wx-12", text: "storm warning!", links: ["https://atpota.to/weather"], page: "diversity", app: "standard.site" };
   try {
     await postWeatherDraft(draft);
   } finally {
@@ -107,7 +107,7 @@ test("a failed callback is logged without the draft", async () => {
   globalThis.fetch = async () => { throw new Error("storm warning!"); };
   console.error = (...args) => logged.push(args.join(" "));
   try {
-    await postWeatherDraft({ key: "s:t", momentId: "wx-12", text: "storm warning!", links: [], page: null });
+    await postWeatherDraft({ key: "s:t", momentId: "wx-12", text: "storm warning!", links: [], page: null, app: null });
   } finally {
     globalThis.fetch = originalFetch;
     console.error = originalError;
@@ -136,6 +136,33 @@ test("the card's page comes only from a choose_weather_page call that chose one"
   assert.equal(chosenWeatherPage({ kind: "load-skill", toolName: "choose_weather_page", output: { chosen: true, page: "today" } }), null);
   assert.equal(chosenWeatherPage(null), null);
   assert.equal(chosenWeatherPage([]), null);
+});
+
+test("the card's app comes only with the page whose picture shows one", () => {
+  const result = (output, extra = {}) => ({ callId: "c1", kind: "tool-result", toolName: "choose_weather_page", output, ...extra });
+  assert.equal(chosenWeatherApp(result({ chosen: true, page: "diversity", app: "standard.site" })), "standard.site");
+  assert.equal(chosenWeatherApp(result({ chosen: true, page: "diversity" })), null);
+  assert.equal(chosenWeatherApp(result({ chosen: true, page: "migration", app: "standard.site" })), null);
+  assert.equal(chosenWeatherApp(result({ chosen: true, page: "diversity", app: "not a domain" })), null);
+  assert.equal(chosenWeatherApp(result({ chosen: false, page: "diversity", app: "standard.site" })), null);
+  assert.equal(chosenWeatherApp(result({ chosen: true, page: "diversity", app: "standard.site" }, { toolName: "web_fetch" })), null);
+  assert.equal(chosenWeatherApp(null), null);
+});
+
+test("choose_weather_page takes an app for the diversity page's picture, and says when it can't show one", async () => {
+  const weather = { authenticator: "atpotato-droplet-weather", principalType: "service", principalId: "atpotato-weather-watch",
+    attributes: { momentId: "wx-12", kind: "daily" } };
+  const call = (input) => chooseWeatherPage.execute(input, { session: { auth: { current: weather } } });
+  assert.deepEqual(await call({ page: "diversity", app: "standard.site" }),
+    { chosen: true, page: "diversity", url: "https://atpota.to/weather/diversity", app: "standard.site" });
+  const elsewhere = await call({ page: "trends", app: "standard.site" });
+  assert.equal(elsewhere.chosen, true);
+  assert.equal("app" in elsewhere, false);
+  assert.match(elsewhere.note, /diversity/);
+  const schema = chooseWeatherPage.inputSchema;
+  assert.equal(schema.safeParse({ page: "diversity", app: "standard.site" }).success, true);
+  for (const app of ["Standard.Site", "a.b.c", "<b>hi</b>", "x".repeat(128)]) assert.equal(schema.safeParse({ page: "diversity", app }).success, false, app);
+  assert.match(buildWeatherPrompt(moment), /choose "diversity" with that app/);
 });
 
 test("choose_weather_page chooses only in a weather moment, and only one of the report's pages", async () => {

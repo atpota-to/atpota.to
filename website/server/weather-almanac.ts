@@ -16,7 +16,7 @@
  *            (atmosphere/sql/atmosphere_normal_steady.sql; until that's applied, `creates`
  *            are every record and there's no `raw`). With it, when they can be read, the
  *            diversity index of the last whole hour and of the same hour on those days and
- *            weeks (readDiversity)
+ *            weeks, and their active accounts (readDiversity)
  *   newApps  apps outside Bluesky heard in the last 24 hours that the station had never
  *            heard before (atmosphere_new_apps). Until the station has listened for
  *            WARMUP_MS, every app is new to it, so it says it's warming up instead. Each
@@ -38,7 +38,7 @@
  */
 
 import { CROSS_ORIGIN, diversityOf } from './atmosphere.js';
-import { collectionsOf, counts, DOMAIN_RE, isCount, isRecord, iso, json, methodNotAllowed, num, supabase, type Env, type Fetch, type Supabase } from './supabase-public.js';
+import { collectionsOf, counts, DOMAIN_RE, isCount, isRecord, isReservedDomain, iso, json, methodNotAllowed, num, supabase, type Env, type Fetch, type Supabase } from './supabase-public.js';
 import { countSketch, fromBytea, mergeSketch, type Registers } from './hll.js';
 import { getAll } from './weather-accounts.js';
 
@@ -116,7 +116,28 @@ export interface NormalDiversity {
   now: { index: number; share: number; spread: number; elsewhere: number };
   days: { windows: number; index: number };
   weeks: { windows: number; index: number };
+  /**
+   * Active accounts in that hour, and on average in the same hour on those days and weeks,
+   * counting only hours heard nearly whole (ACCOUNTS_HEARD). Left out when the last whole
+   * hour wasn't.
+   */
+  accounts?: NormalAccounts;
 }
+
+export interface NormalAccounts {
+  now: number;
+  days: { windows: number; active: number };
+  weeks: { windows: number; active: number };
+}
+
+/**
+ * How much of an hour the station has to have heard for its active accounts to stand against
+ * another hour's. A rate scales up to the whole hour; a count of accounts doesn't (an hour
+ * heard 85% of the way holds well over 85% of its accounts, but not all), so both sides have
+ * to be heard about as well: within a tenth, as the page compares accounts (weather-span.ts
+ * DISTINCT_COVERAGE).
+ */
+export const ACCOUNTS_HEARD = 3240;
 
 export interface NewApp {
   domain: string;
@@ -210,6 +231,8 @@ export function toNewApps(body: unknown, now: number): NewApps | null {
     ? []
     : body.apps.flatMap((a): NewApp[] => {
         if (!isRecord(a) || typeof a.domain !== 'string' || !DOMAIN_RE.test(a.domain)) return [];
+        // a name nobody can own is somebody's test, not an arrival
+        if (isReservedDomain(a.domain)) return [];
         const firstSeen = iso(a.firstSeen);
         const c = counts(a, ['creates'] as const);
         // Heard before the station had warmed up means "new to the station", not new.
@@ -266,6 +289,10 @@ export function toHeatmap(body: unknown): Heatmap | null {
  * own, then their mean: adding the hours' accounts up first would spread them over more
  * apps than any one hour has. Hours from before the station listened live (LIVE_SINCE)
  * are left out. null when the last whole hour wasn't heard well enough.
+ *
+ * With it, the same hours' active accounts (`accounts`), from the `dids` on the same rows,
+ * where each hour was heard nearly whole (ACCOUNTS_HEARD), so the cards can say whether
+ * more people than usual are about, not only more records.
  */
 export async function readDiversity(db: Supabase, at: number): Promise<NormalDiversity | null> {
   const hour = Math.floor(at / HOUR) * HOUR - HOUR;
@@ -282,20 +309,36 @@ export async function readDiversity(db: Supabase, at: number): Promise<NormalDiv
     apps.set(t, [...(apps.get(t) ?? []), num(r.dids)]);
   }
   const byHour = new Map<string, NormalDiversity['now']>();
+  const active = new Map<string, number>();
   for (const r of main) {
     const t = isRecord(r) ? iso(r.t) : null;
     const c = counts(r, ['seconds', 'dids', 'dids_elsewhere'] as const);
+    if (!t || Date.parse(t) < LIVE_SINCE || !c || c.dids <= 0) continue;
+    if (c.seconds >= ACCOUNTS_HEARD) active.set(t, c.dids);
     // heard live and at least half, and its apps still kept if anyone wrote elsewhere
-    if (!t || Date.parse(t) < LIVE_SINCE || !c || c.seconds < 1800 || c.dids <= 0 || (c.dids_elsewhere > 0 && !apps.has(t))) continue;
+    if (c.seconds < 1800 || (c.dids_elsewhere > 0 && !apps.has(t))) continue;
     byHour.set(t, { ...diversityOf({ active: c.dids, elsewhere: c.dids_elsewhere, apps: apps.get(t) ?? [] }), elsewhere: c.dids_elsewhere });
   }
   const now = byHour.get(new Date(hour).toISOString());
   if (!now) return null;
+  const earlier = <T>(ks: readonly number[], from: Map<string, T>) => ks.flatMap((k) => from.get(new Date(hour - k * DAY).toISOString()) ?? []);
+  const mean = (xs: number[]) => xs.reduce((sum, x) => sum + x, 0) / xs.length;
   const usual = (ks: readonly number[]) => {
-    const heard = ks.flatMap((k) => byHour.get(new Date(hour - k * DAY).toISOString()) ?? []);
-    return { windows: heard.length, index: heard.length ? Math.round((heard.reduce((sum, h) => sum + h.index, 0) / heard.length) * 100) / 100 : 0 };
+    const heard = earlier(ks, byHour);
+    return { windows: heard.length, index: heard.length ? Math.round(mean(heard.map((h) => h.index)) * 100) / 100 : 0 };
   };
-  return { hour: new Date(hour).toISOString(), now, days: usual(USUAL_DAYS), weeks: usual(USUAL_WEEKS) };
+  const usualActive = (ks: readonly number[]) => {
+    const heard = earlier(ks, active);
+    return { windows: heard.length, active: heard.length ? Math.round(mean(heard)) : 0 };
+  };
+  const nowActive = active.get(new Date(hour).toISOString());
+  return {
+    hour: new Date(hour).toISOString(),
+    now,
+    days: usual(USUAL_DAYS),
+    weeks: usual(USUAL_WEEKS),
+    ...(nowActive !== undefined ? { accounts: { now: nowActive, days: usualActive(USUAL_DAYS), weeks: usualActive(USUAL_WEEKS) } } : {}),
+  };
 }
 
 /** How many of the busiest minutes (and the minutes with the most apps) to weigh for a record. */

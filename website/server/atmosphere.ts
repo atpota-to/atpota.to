@@ -17,6 +17,15 @@
  * should have to download for a weather report. One sample serves everyone for a minute
  * (CDN cache), and a function instance reuses its last sample for SAMPLE_TTL_MS.
  *
+ * A station that misses a beat isn't down: it restarts on every deploy, and takes half a
+ * minute to have a reading again. So when it doesn't answer, an instance that had a reading
+ * from it in the last STATION_STALE_MS gives that one again and asks again in a few
+ * seconds. Only past that does it sample, and with a station set that sample is kept at
+ * the CDN for a quarter of a minute rather than a whole one (CACHE_FALLBACK), so the page
+ * is back on the station soon after the station is back. (Before, one 503 from the station
+ * put a sample in front of everyone for a minute or more, and the page said "station
+ * offline" and dropped its host tiles each time: every ten minutes on 2026-11-30.)
+ *
  *   GET /api/atmosphere  ->  Reading (below), with source "station" or "sample"
  *
  * The station's reading also says how many different accounts (DIDs) wrote anything in
@@ -64,6 +73,12 @@ export const STATION_TTL_MS = 3000;
 /** After the station fails, sample instead for this long before trying it again. */
 export const STATION_BACKOFF_MS = 30_000;
 export const CACHE_LIVE = 'public, max-age=0, s-maxage=5, stale-while-revalidate=30';
+/** When the station doesn't answer, its last reading stands in while it's no older than this. */
+export const STATION_STALE_MS = 90_000;
+/** While its last reading stands in, the station is asked again this often. */
+export const STATION_RETRY_MS = 5000;
+/** A sample taken because the station didn't answer. */
+export const CACHE_FALLBACK = 'public, max-age=0, s-maxage=15, stale-while-revalidate=15';
 /** At most this many seconds in a station reading's series. */
 export const MAX_SERIES = 120;
 
@@ -793,6 +808,8 @@ export function createAtmosphereHandlers(deps: AtmosphereDeps = {}): AtmosphereH
   const fetchImpl = deps.fetch ?? ((input, init) => fetch(input, init));
   const env = deps.env ?? (() => process.env);
   let stationDownUntil = 0;
+  /** The station's last reading, and when it came. */
+  let lastStation: { reading: Reading; at: number } | null = null;
 
   function station(secret: string, url: string): Promise<Reading> {
     const cached = stationCache.get('reading');
@@ -812,19 +829,24 @@ export function createAtmosphereHandlers(deps: AtmosphereDeps = {}): AtmosphereH
     return pending;
   }
 
-  /** The station's reading when it can be had, else a sample of our own. */
+  /** The station's reading when it can be had, its last one for a little while when it can't, else a sample of our own. */
   async function read(): Promise<Reading> {
     const vars = env();
     const secret = vars.ATMOSPHERE_STATION_SECRET?.trim();
-    if (secret && now() >= stationDownUntil) {
+    if (!secret) return load();
+    const recent = () => (lastStation && now() - lastStation.at <= STATION_STALE_MS ? lastStation.reading : null);
+    if (now() >= stationDownUntil) {
       try {
-        return await station(secret, vars.ATMOSPHERE_STATION_URL?.trim() || STATION_URL);
+        const reading = await station(secret, vars.ATMOSPHERE_STATION_URL?.trim() || STATION_URL);
+        lastStation = { reading, at: now() };
+        return reading;
       } catch (error) {
-        stationDownUntil = now() + STATION_BACKOFF_MS;
-        log({ event: 'station_error', error: (error as Error)?.message ?? 'Error' });
+        const standIn = recent();
+        stationDownUntil = now() + (standIn ? STATION_RETRY_MS : STATION_BACKOFF_MS);
+        log({ event: 'station_error', error: (error as Error)?.message ?? 'Error', answered: standIn ? 'last reading' : 'sample' });
       }
     }
-    return load();
+    return recent() ?? load();
   }
 
   function load(): Promise<Reading> {
@@ -848,6 +870,9 @@ export function createAtmosphereHandlers(deps: AtmosphereDeps = {}): AtmosphereH
     return pending;
   }
 
+  /** A sample is the whole answer without a station, and a stopgap with one. */
+  const cacheFor = (reading: Reading) => (reading.source === 'station' ? CACHE_LIVE : env().ATMOSPHERE_STATION_SECRET?.trim() ? CACHE_FALLBACK : CACHE_OK);
+
   async function GET(request: Request): Promise<Response> {
     let reading: Reading;
     try {
@@ -860,7 +885,7 @@ export function createAtmosphereHandlers(deps: AtmosphereDeps = {}): AtmosphereH
     }
     return new Response(request.method === 'HEAD' ? null : JSON.stringify(reading), {
       status: 200,
-      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': reading.source === 'station' ? CACHE_LIVE : CACHE_OK, ...BASE_HEADERS, ...CROSS_ORIGIN },
+      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': cacheFor(reading), ...BASE_HEADERS, ...CROSS_ORIGIN },
     });
   }
 

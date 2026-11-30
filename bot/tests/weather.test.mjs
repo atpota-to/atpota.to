@@ -119,7 +119,8 @@ const ALMANAC = {
     historyStart: "2026-09-01T00:00:00.000Z",
     now: { seconds: 3600, posts: 180_000, creates: 1_800_000, elsewhere: 18_000 },
     diversity: { hour: isoAt(Math.floor(NOW / HOUR) * HOUR - HOUR), now: { index: 2.8, share: 0.6, spread: 21.8, elsewhere: 700 },
-      days: { windows: 6, index: 2.6 }, weeks: { windows: 2, index: 2 } },
+      days: { windows: 6, index: 2.6 }, weeks: { windows: 2, index: 2 },
+      accounts: { now: 230_000, days: { windows: 6, active: 190_000 }, weeks: { windows: 2, active: 200_000 } } },
     days: { seconds: 21_600, posts: 1, creates: 9_000_000, elsewhere: 45_000, windows: 6 },
     weeks: { seconds: 7200, posts: 1, creates: 3_168_000, elsewhere: 15_840, windows: 2 },
   },
@@ -498,6 +499,11 @@ test("today: the high and low in the reader's zone, and the last hour against us
   assert.equal(r.lastHour.comparedWith, "this hour on the last 2 tuesdays");
   // by the diversity index, against the same weekday (the records' basis too)
   assert.deepEqual(r.lastHour.diversity, { hour: "tuesday, oct 27, 13:00", index: 2.8, usualIndex: 2, mix: "a more mixed sky than usual" });
+  // who was about, as the weather cards lead with it: the last whole hour's accounts against the same weekday's
+  assert.deepEqual(r.lastHour.accounts, {
+    hour: "tuesday, oct 27, 13:00", activeAccounts: 230_000, usualActiveAccounts: 200_000, percent: 15,
+    words: "busier than usual", comparedWith: "this hour on the last 2 tuesdays",
+  });
   assert.equal(r.today.recordsElsewherePercent, 1);
   assert.equal("diversityIndex" in r.today, false);
   assert.equal("diversityIndex" in r.last24Hours, false, "the day's history came without accounts");

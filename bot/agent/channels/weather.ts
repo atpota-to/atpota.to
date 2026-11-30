@@ -1,19 +1,20 @@
 import { defineChannel, POST } from "eve/channels";
 import { MAX_TRACKED_LINKS, linksFromToolResult, secretMatches } from "../lib/bluesky";
 import {
-  WEATHER_AUTHENTICATOR, WeatherMoment, type WeatherPage, buildWeatherPrompt, chosenWeatherPage, postWeatherDraft,
+  WEATHER_AUTHENTICATOR, WeatherMoment, type WeatherPage, buildWeatherPrompt, chosenWeatherApp, chosenWeatherPage, postWeatherDraft,
 } from "../lib/weather-post";
 
 /**
  * Weather moments from the droplet's weather watcher (mentions/src/weather-posts.js):
  * one session per moment, nobody on the other end but the droplet, and the answer is
  * a draft post for Poe's own Bluesky account (or "skip"), with the page of the report
- * Poe chose for its card, if any. The droplet gates it and posts it; see lib/weather-post.ts.
+ * Poe chose for its card, if any, and the app for its picture. The droplet gates it and
+ * posts it; see lib/weather-post.ts.
  */
 export default defineChannel({
   turnPolicy: "queue",
   audience: () => "public",
-  state: { draft: "", links: [] as string[], page: null as WeatherPage | null },
+  state: { draft: "", links: [] as string[], page: null as WeatherPage | null, app: null as string | null },
   context(state) {
     return { state };
   },
@@ -48,11 +49,16 @@ export default defineChannel({
       channel.state.draft = "";
       channel.state.links = [];
       channel.state.page = null;
+      channel.state.app = null;
     },
     "action.result"(event, channel) {
-      // The page of the report Poe chose for the card (tools/choose_weather_page.ts); the last choice counts.
+      // The page of the report Poe chose for the card (tools/choose_weather_page.ts), and the app for its
+      // picture; the last choice counts, its app with it.
       const page = event.status === "completed" ? chosenWeatherPage(event.result) : null;
-      if (page) channel.state.page = page;
+      if (page) {
+        channel.state.page = page;
+        channel.state.app = chosenWeatherApp(event.result);
+      }
       // The droplet allows one link in a weather post, the weather report's, and checks it
       // against these: every URL a tool returned this turn.
       if (channel.state.links.length >= MAX_TRACKED_LINKS) return;
@@ -76,6 +82,7 @@ export default defineChannel({
         text,
         links: channel.state.links,
         page: channel.state.page,
+        app: channel.state.app,
       });
     },
   },

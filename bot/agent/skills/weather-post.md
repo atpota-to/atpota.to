@@ -273,13 +273,23 @@ mentions the weather after is a migration post. A post about the sky as a whole,
 or a little of everything, needs no page: the card links the whole report. Never
 mention the card or the page in the post itself.
 
+When the post is mostly about one app outside Bluesky, choose `diversity` and
+give that app too, as the station names it (its domain, like `standard.site`).
+The picture then shows it on its own, with how many accounts wrote it and how
+many records, above the busiest few others. It only shows up if your post names
+the app the same way (the domain, or its @handle) and the station heard it in
+the last 24 hours, so name it in the post as you named it here.
+
 The card's picture has numbers of its own, and people read the two together. The
 moment tells you what the picture under it shows, and `choose_weather_page` says
 what each page's shows. It's drawn as the moment was, not when you finish writing.
-Where your post gives a number the picture shows too, make them agree. When yours
-comes from another window or measure (today against the picture's week, a minute
-against its hour, accounts against its records), say which, so the two don't read
-as a contradiction: "so far today", "this minute", "by accounts".
+The pictures lead with active accounts (who was about), not records: the busiest
+apps are the ones the most accounts wrote, and "busier than usual" goes by the
+last whole hour's accounts (`lastHour.accounts` in read_weather). Where your post
+gives a number the picture shows too, make them agree. When yours comes from
+another window or measure (today against the picture's week, a minute against its
+hour, records against its accounts), say which, so the two don't read as a
+contradiction: "so far today", "this minute", "by records".
 
 ## Examples
 

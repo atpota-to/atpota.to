@@ -201,6 +201,22 @@ about 250 pages, so each poll reads a few dozen; on 2026-10-22 reading the day f
 took 17 s and 137 MB. After a restart it reads today again from midnight UTC. A day the
 station was down across the end of isn't finished, and the backfill rewrites it.
 
+Some days are far bigger. On 2026-11-30 the directory logged updates for accounts on
+Bluesky's hosts at one to two million a day, four to eight times the usual. Every identity
+seen is remembered for the day, so that a move later the same day is a move, and as records
+on the heap (about 200 bytes each) they filled the station's 160 MB at about 400,000
+operations: from 06:15 UTC it ran out of memory soon after each restart had read that far,
+every ten minutes, and the day's row stopped there. So the watch keeps its history compact
+(`PlcHistory`'s `compact`, [`src/keyset.js`](src/keyset.js)): an identity that has only been
+updated on one of Bluesky's hosts, with nothing to audit, is a number in a typed array (8
+bytes, off the heap), and comes back as a record when it does anything else. The counts and
+the histories read come out the same (`test/backfill-hosts.test.js`), and two million
+operations fit in about 40 MB of heap. The keys hold 1.57 million identities in 16.8 MB;
+past that an identity isn't remembered at all (`forgotten` in the "plc counted" log line),
+and one of those moving out later the same day wouldn't be counted as a move, which the
+backfill would put right. The backfill itself keeps every identity whole, so a day like
+this wants a machine with a gigabyte of heap to spare.
+
 A move back to Bluesky's hosts is the one kind the log hides. Its operation names a Bluesky
 host, and so do the handle changes there: about 1,100 accounts a day (1,102 on 2026-11-09,
 none of which had moved). Reading every one's history to find the few that came from

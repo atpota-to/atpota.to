@@ -511,7 +511,15 @@ export function parseAlmanac(body: unknown) {
     const dDays = counts(d?.days, ["windows", "index"] as const);
     const dWeeks = counts(d?.weeks, ["windows", "index"] as const);
     const hour = d ? iso(d.hour) : null;
-    const diversity = hour && dNow && dDays && dWeeks ? { hour, now: dNow, days: dDays, weeks: dWeeks } : null;
+    // and that hour's active accounts against the same hours', where each was heard nearly whole
+    const acc = isRecord(d?.accounts) ? d.accounts : null;
+    const aNow = acc ? count(acc.now) : null;
+    const aDays = counts(acc?.days, ["windows", "active"] as const);
+    const aWeeks = counts(acc?.weeks, ["windows", "active"] as const);
+    const accounts = aNow !== null && aDays && aWeeks ? { now: aNow, days: aDays, weeks: aWeeks } : null;
+    const diversity = hour && dNow && dDays && dWeeks
+      ? { hour, now: dNow, days: dDays, weeks: dWeeks, ...(accounts ? { accounts } : {}) }
+      : null;
     return { historyStart: iso(n.historyStart), now, days, weeks, diversity };
   })();
   const newApps = (() => {
@@ -561,18 +569,47 @@ function usualOf(normal: NonNullable<Almanac["normal"]>, now: number, tz: string
   const lastHour = rate(normal.now.creates, normal.now.seconds);
   const usual = rate(base.creates, base.seconds);
   const ratio = usual > 0 ? lastHour / usual : 1;
-  const how = ratio >= 1.25 ? "much busier than usual" : ratio >= 1.08 ? "busier than usual" : ratio <= 0.8 ? "much quieter than usual" : ratio <= 0.93 ? "quieter than usual" : "about as busy as usual";
+  const how = usualWords(ratio);
   const weekday = local(now, tz, { weekday: "long" });
-  const comparedWith = basis === "weeks"
-    ? base.windows === 1 ? `this hour last ${weekday}` : `this hour on the last ${base.windows} ${weekday}s`
-    : base.windows === 1 ? "this hour yesterday" : `this hour on the last ${base.windows} days`;
+  const against = (by: "weeks" | "days", windows: number) => by === "weeks"
+    ? windows === 1 ? `this hour last ${weekday}` : `this hour on the last ${windows} ${weekday}s`
+    : windows === 1 ? "this hour yesterday" : `this hour on the last ${windows} days`;
+  const comparedWith = against(basis, base.windows);
   // the diversity index goes by the hour (the last whole one), against the same hours as the records
   const d = normal.diversity;
   const was = d?.[basis];
   const diversity = d && was && was.windows > 0 && d.now.elsewhere >= 50
     ? { hour: hourAt(d.hour, tz), index: d.now.index, usualIndex: was.index, mix: mixWords(d.now.index, was.index, "usual") }
     : null;
-  return { ready: true as const, words: how, lastHourPerSecond: lastHour, usualPerSecond: usual, comparedWith, ...(diversity ? { diversity } : {}) };
+  // Who was about: the last whole hour's active accounts against the same hour before (the weeks when there are any,
+  // else the days), each heard nearly whole. The weather cards lead with this one, so a post that gives a
+  // "than usual" number should give this one, or say it's records.
+  const acc = d?.accounts;
+  const accBasis = acc ? (acc.weeks.windows > 0 ? "weeks" : acc.days.windows > 0 ? "days" : null) : null;
+  const accounts = acc && accBasis && acc.now > 0 && acc[accBasis].active > 0
+    ? {
+        hour: hourAt(d!.hour, tz),
+        activeAccounts: acc.now,
+        usualActiveAccounts: acc[accBasis].active,
+        percent: Math.round((acc.now / acc[accBasis].active - 1) * 100),
+        words: usualWords(acc.now / acc[accBasis].active),
+        comparedWith: against(accBasis, acc[accBasis].windows),
+      }
+    : null;
+  return {
+    ready: true as const,
+    words: how,
+    lastHourPerSecond: lastHour,
+    usualPerSecond: usual,
+    comparedWith,
+    ...(accounts ? { accounts } : {}),
+    ...(diversity ? { diversity } : {}),
+  };
+}
+
+/** How a ratio to usual reads, as the weather page words it. */
+function usualWords(ratio: number): string {
+  return ratio >= 1.25 ? "much busier than usual" : ratio >= 1.08 ? "busier than usual" : ratio <= 0.8 ? "much quieter than usual" : ratio <= 0.93 ? "quieter than usual" : "about as busy as usual";
 }
 
 function newAppsOf(n: NonNullable<Almanac["newApps"]>) {

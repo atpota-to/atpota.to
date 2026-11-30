@@ -4,11 +4,14 @@ import {
   accountOf,
   addEvent,
   appDomain,
+  CACHE_FALLBACK,
   CACHE_LIVE,
   CACHE_OK,
   CONNECT_TIMEOUT_MS,
   conditionFor,
   fromStation,
+  STATION_RETRY_MS,
+  STATION_STALE_MS,
   STATION_URL,
   diversityIndex,
   diversityLevel,
@@ -506,13 +509,66 @@ describe('reading the weather station', () => {
     await vi.advanceTimersByTimeAsync(1100);
     const res = await first;
     expect(res.status).toBe(200);
-    expect(res.headers.get('cache-control')).toBe(CACHE_OK);
+    // a stopgap: kept at the CDN for a quarter of a minute, not the whole one a sample gets with no station
+    expect(res.headers.get('cache-control')).toBe(CACHE_FALLBACK);
     expect(((await res.json()) as { source: string }).source).toBe('sample');
     t = 10_000;
     const again = h.GET(new Request('https://atpota.to/api/atmosphere'));
     await vi.advanceTimersByTimeAsync(1100);
     await again;
     expect(asked).toBe(1);
+  });
+
+  it('a station that misses a beat is answered with its last reading, and only sampled once that is too old', async () => {
+    vi.useFakeTimers();
+    let t = 0;
+    let up = true;
+    let asked = 0;
+    const fetch = (async () => {
+      asked += 1;
+      return up ? json(STATION) : json({ error: 'unavailable' }, 503);
+    }) as typeof globalThis.fetch;
+    const net = opener([{ messages: [commit('app.bsky.feed.post')] }]);
+    const said: Array<Record<string, unknown>> = [];
+    const h = createAtmosphereHandlers({ open: net.open, fetch, now: () => t, sampleMs: 1000, env: () => ({ ATMOSPHERE_STATION_SECRET: 's' }), log: (f) => said.push(f) });
+    const get = () => h.GET(new Request('https://atpota.to/api/atmosphere'));
+    expect(((await (await get()).json()) as { source: string }).source).toBe('station');
+
+    // it restarts: half a minute of 503s
+    up = false;
+    t = 10_000;
+    const during = await get();
+    expect(during.status).toBe(200);
+    expect(during.headers.get('cache-control')).toBe(CACHE_LIVE);
+    expect(((await during.json()) as { source: string; measuredAt: string }).source).toBe('station');
+    expect(said.at(-1)).toMatchObject({ event: 'station_error', answered: 'last reading' });
+    expect(asked).toBe(2);
+    // left alone for a few seconds, then asked again
+    t = 10_000 + STATION_RETRY_MS - 1;
+    await get();
+    expect(asked).toBe(2);
+    t = 10_000 + STATION_RETRY_MS;
+    expect(((await (await get()).json()) as { source: string }).source).toBe('station');
+    expect(asked).toBe(3);
+    expect(net.urls).toEqual([]); // no sample all the while
+
+    // and it's back: the live reading again
+    up = true;
+    t = 40_000;
+    await get();
+    expect(asked).toBe(4);
+
+    // down for good: its last reading stands in for STATION_STALE_MS, then a sample does
+    up = false;
+    t = 40_000 + STATION_STALE_MS - 1;
+    expect(((await (await get()).json()) as { source: string }).source).toBe('station');
+    t = 40_000 + STATION_STALE_MS + STATION_RETRY_MS;
+    const gone = get();
+    await vi.advanceTimersByTimeAsync(1100);
+    const sampled = await gone;
+    expect(sampled.headers.get('cache-control')).toBe(CACHE_FALLBACK);
+    expect(((await sampled.json()) as { source: string }).source).toBe('sample');
+    expect(said.at(-1)).toMatchObject({ event: 'station_error', answered: 'sample' });
   });
 
   it('without a secret, never calls the station', async () => {

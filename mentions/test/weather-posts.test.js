@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { config, GATE_DEFAULTS } from '../src/config.js';
 import { db } from '../src/db.js';
 import {
-  WEATHER_PAGE, WEATHER_PAGES, appAccountProblem, askGate, dueMoments, evaluateWeatherDraft, isSkip, lexiconAuthority, pickMoment,
+  WEATHER_PAGE, WEATHER_PAGES, appAccountProblem, askGate, cardAppOf, dueMoments, evaluateWeatherDraft, isSkip, lexiconAuthority, pickMoment,
   postGate, skipCode, weatherPageUrl,
 } from '../src/gates/weather.js';
 import {
@@ -536,6 +536,60 @@ test("a new app's post shows that app on the mix card", async () => {
   await handleWeatherDraft(asked.id, w.deps);
   assert.equal(w.posts.length, 1);
   assert.equal(w.cards.length, 1, 'the diversity page is drawn as the mix card too, so the moment\'s card stands');
+});
+
+test('a post about one app shows it on the mix card, only when the post names it', async () => {
+  clear();
+  const w = fakeWorld();
+  const { asked } = await weatherTick({ nowMs: NOW, deps: w.deps });
+  assert.equal(asked.kind, 'daily');
+  const text = '2,060 accounts wrote standard.site records in the last 24 hours, a lot of long reads went up';
+  assert.equal(receiveWeatherDraft({ key: 'app:2', momentId: `wx-${asked.id}`, text, links: [], page: 'diversity', app: 'standard.site' }).status, 200);
+  assert.equal(db.prepare('SELECT app FROM weather_post WHERE id = ?').get(asked.id).app, 'standard.site');
+  await handleWeatherDraft(asked.id, w.deps);
+  assert.equal(w.posts.length, 1);
+  // the moment's card was today's; the page's is the mix card, drawn fresh with the app on it
+  const card = new URL(w.cards.at(-1));
+  assert.equal(card.searchParams.get('card'), 'mix');
+  assert.equal(card.searchParams.get('app'), 'standard.site');
+
+  // an app the post doesn't name stays off the card
+  clear();
+  const v = fakeWorld();
+  const again = (await weatherTick({ nowMs: NOW, deps: v.deps })).asked;
+  receiveWeatherDraft({ key: 'app:3', momentId: `wx-${again.id}`, text: 'a quiet monday for long reads', links: [], page: 'diversity', app: 'standard.site' });
+  await handleWeatherDraft(again.id, v.deps);
+  assert.equal(v.posts.length, 1);
+  assert.equal(new URL(v.cards.at(-1)).searchParams.get('card'), 'mix');
+  assert.equal(new URL(v.cards.at(-1)).searchParams.get('app'), null);
+});
+
+test("an app is taken only as a domain, and a malformed one is refused", async () => {
+  clear();
+  const w = fakeWorld();
+  const { asked } = await weatherTick({ nowMs: NOW, deps: w.deps });
+  const draft = { key: 'app:4', momentId: `wx-${asked.id}`, text: 'breezy skies today', links: [], page: 'diversity' };
+  assert.equal(receiveWeatherDraft({ ...draft, app: 5 }).status, 400);
+  assert.equal(receiveWeatherDraft({ ...draft, app: 'x'.repeat(128) }).status, 400);
+  assert.equal(receiveWeatherDraft({ ...draft, app: '<b>hi</b>' }).status, 200);
+  assert.equal(db.prepare('SELECT app FROM weather_post WHERE id = ?').get(asked.id).app, null);
+});
+
+test('the card names an app only when the post does, as its domain or its handle', () => {
+  assert.equal(cardAppOf('standard.site', '2,060 accounts wrote standard.site records'), 'standard.site');
+  assert.equal(cardAppOf('standard.site', 'busy day for @standard.site.'), 'standard.site');
+  assert.equal(cardAppOf('standard.site', 'Standard.Site is busy'), 'standard.site');
+  assert.equal(cardAppOf('teal.fm', 'scrobbles on teal.fm, 252 accounts'), 'teal.fm');
+  // not as part of a longer name
+  assert.equal(cardAppOf('standard.site', 'notstandard.site is busy'), null);
+  assert.equal(cardAppOf('standard.site', 'standard.site.example is busy'), null);
+  assert.equal(cardAppOf('teal.fm', 'teal.fmx is busy'), null);
+  assert.equal(cardAppOf('teal.fm', 'teal is busy'), null);
+  // only something that looks like an app
+  assert.equal(cardAppOf('a.b.c', 'a.b.c'), null);
+  assert.equal(cardAppOf('st.*', 'st.anything'), null);
+  assert.equal(cardAppOf(null, 'standard.site'), null);
+  assert.equal(cardAppOf('standard.site', null), null);
 });
 
 test("the report's pages and their cards match the website's", (t) => {
