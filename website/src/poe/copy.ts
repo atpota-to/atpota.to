@@ -49,6 +49,8 @@ export const COPY = {
   signInAgainLink: 'sign in again',
   signInAgainAfter: ' so poe can remember you.',
   signedIn: 'signed in, so poe can remember you. its notes are public.',
+  // The words in signedIn and knownAs that link to /settings, to see each note and delete it.
+  notesLink: 'its notes',
   knownAs: (handle: string | null) => (handle ? `poe knows you as @${handle}. its notes about you are public.` : 'poe knows you by your atmosphere account. its notes about you are public.'),
 } as const;
 

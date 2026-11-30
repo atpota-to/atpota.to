@@ -69,8 +69,9 @@ dispatch due    ──► droplet ──► bot  POST /dispatch/draft  ──►
   ([`public/oauth-client-metadata.json`](website/public/oauth-client-metadata.json)).
   To tell Poe who is chatting, the browser asks the visitor's PDS for a
   service-auth token scoped to `to.atpota.poe.chat`, and the website verifies it
-  ([`server/identity.ts`](website/server/identity.ts)). Removing someone's notes
-  uses its own scope, `to.atpota.poe.forget`, so a chat token can never wipe them.
+  ([`server/identity.ts`](website/server/identity.ts)). Seeing and removing
+  someone's notes on `/settings` uses its own scope, `to.atpota.poe.forget`, so a
+  chat token can never wipe them, or delete even one.
 
 ## the website
 
@@ -86,7 +87,7 @@ dispatch due    ──► droplet ──► bot  POST /dispatch/draft  ──►
 | `/blog/preview/<token>` | A draft of the next issue, exactly as it will look, for the operator to review before it's published: read from the droplet by its private token, never cached, never indexed ([`mentions/README.md`](mentions/README.md#weekly-dispatch-poe-writes-it-dispatch_drafts)) |
 | `/garden`, `/garden/<handle>` | Gardens. `/garden` (where the nav goes) is the community garden, atpotato's seasonal patch, one flower each, with the leaderboards under it (most flowers, most tending for other people's flowers, most pets for Poe, most kinds found, most visitors); signed in, it has a button to your own and shows your place on each board. Tend your neighbours' flowers, or set up a garden of your own and choose whether visitors plant one flower each or as many as they like |
 | `/about` | Who makes atpotato, and how it grew: a year to a layer of soil, newest on top, from dame's start in open social in 2021 to now |
-| `/settings` | Signed-in visitors can make Poe forget them |
+| `/settings` | Signed-in visitors see every note Poe keeps about them, including the ones too long or with a link to go in its public repo (marked private), and can delete any one of them or have Poe forget them altogether. The chat's "poe knows you as" line links here |
 | `/overlay`, `/overlay/setup` | Poe and the weather for a livestream, as an OBS browser source (transparent), and a page that builds its URL with a preview; see [stream overlay](#stream-overlay) |
 
 The wordmark in the header sits in a little sky with the weather in it: a sun whose
@@ -203,6 +204,7 @@ in `website/server/`, so Vercel only builds the entry points.
 | function | what it answers |
 | --- | --- |
 | `api/poe.ts` | `POST` streams one chat turn from the bot as server-sent events. `DELETE` ends the conversation, or with a forget token, empties Poe's notes about the visitor |
+| `api/poe-notes.ts` | With a forget token, `GET` lists every note Poe keeps about the visitor, held-back ones marked, and `DELETE ?note=<n>` deletes one, the way Poe's own remove does: the copy it recalls, the droplet's copy and its backup log, and the public record ([`server/notes.ts`](website/server/notes.ts)) |
 | `api/blog.ts` | The `/blog` pages, the Atom feed, and the standard.site `/.well-known` verification (`vercel.json` rewrites these here) |
 | `api/garden.ts` | One garden's patches and flowers |
 | `api/gardener.ts` | One person's garden page: their garden, the flowers they've planted anywhere, the tending they've given, their pets for Poe, and how many notes Poe keeps about them |
@@ -314,7 +316,8 @@ Poe is one potato in a few places, with the same memory in each:
 
 Poe keeps short notes about the people it talks to, keyed on their DID, so it can
 skip explanations they don't need. The notes are public, published in Poe's own
-repo, and anyone can clear theirs at [atpota.to/settings](https://atpota.to/settings).
+repo, and anyone can see all of theirs (the ones held back from the repo too),
+delete one, or clear them at [atpota.to/settings](https://atpota.to/settings).
 
 ### the bot's channels
 
@@ -326,6 +329,7 @@ repo, and anyone can clear theirs at [atpota.to/settings](https://atpota.to/sett
 | `POST /weather/moment` | The droplet's weather watcher, when the weather station catches something worth a post |
 | `POST /dispatch/draft` | The droplet, when an issue of the dispatch is due (weekly, or when an operator DMs `draft dispatch`) |
 | `POST /website/chat`, `POST /website/forget` | atpota.to's `/api/poe` |
+| `POST /website/notes`, `POST /website/notes/remove` | atpota.to's `/api/poe-notes`, for the settings page |
 
 Every caller sends a shared secret. The routes live in `bot/agent/channels/`.
 
