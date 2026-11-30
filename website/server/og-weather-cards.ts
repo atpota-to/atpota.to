@@ -8,9 +8,10 @@
  *             a sky that clouds over with the diversity index, and Poe on its hill
  *   trend     the last 24 hours of new records a second as a chart, with the busiest and
  *             quietest hours marked
- *   mix       who else is in the sky: the diversity index on its scale, and the busiest apps
- *             outside Bluesky over the last 24 hours; with `app`, that app on its own above
- *             them (a new one, or one of the day's), so a post about one app shows it
+ *   mix       who else is in the sky: the diversity index on its scale, and the apps outside
+ *             Bluesky with the most active accounts over the last 24 hours (busiestOf); with
+ *             `app`, that app on its own above them (a new one, or one of the day's), so a
+ *             post about one app shows it
  *   today     the almanac: the last hour against usual on the barometer, today's range with
  *             the last hour on it, and today's totals
  *   hosts     where the atmosphere lives: the share of accounts on independent pds hosts,
@@ -707,23 +708,52 @@ function scale(index: number, width: number): El {
 
 export interface Focus {
   domain: string;
-  /** New records over the last 24 hours, or since it was first heard. */
-  records: number;
+  /** Different accounts that wrote it over the last 24 hours, or since it was first heard, when the station counted them. */
   accounts: number | null;
+  /** New records over the same stretch, when it was one of the busiest by records. */
+  records: number | null;
   /** When the station first heard it, for an app new in the last 24 hours. */
   firstSeen: string | null;
 }
 
 /**
  * The app `?app=` names, as the station heard it over the last 24 hours: one of the almanac's
- * new apps, else one of the day's busiest. Null for an app it didn't hear, whatever the address says.
+ * new apps, else one of the day's busiest by accounts or by records. Null for an app it didn't
+ * hear, whatever the address says.
  */
 export function focusOf(d: CardData): Focus | null {
   if (!d.focus) return null;
   const fresh = d.almanac?.newApps?.apps.find((a) => a.domain === d.focus && a.creates > 0);
-  if (fresh) return { domain: fresh.domain, records: fresh.creates, accounts: fresh.accounts ?? null, firstSeen: fresh.firstSeen };
-  const known = d.day?.apps?.find((a) => a.domain === d.focus && a.creates > 0);
-  if (known) return { domain: known.domain, records: known.creates, accounts: known.accounts ?? null, firstSeen: null };
+  if (fresh) return { domain: fresh.domain, accounts: fresh.accounts ?? null, records: fresh.creates, firstSeen: fresh.firstSeen };
+  const byRecords = d.day?.apps?.find((a) => a.domain === d.focus && a.creates > 0);
+  const byAccounts = d.day?.accounts?.apps.find((a) => a.domain === d.focus && a.active > 0);
+  if (!byRecords && !byAccounts) return null;
+  return { domain: d.focus, accounts: byAccounts?.active ?? byRecords?.accounts ?? null, records: byRecords?.creates ?? null, firstSeen: null };
+}
+
+/** The list beside the diversity index: who's writing outside Bluesky, and what the numbers count. */
+export interface Busiest {
+  apps: Array<{ domain: string; n: number }>;
+  /** "active accounts, the last 24 hours" */
+  what: string;
+}
+
+/**
+ * The busiest apps outside Bluesky, by the different accounts that wrote them: the last 24
+ * hours' (the station's sketches), else the last minute's. By records, an app writing millions
+ * of them from a handful of accounts (a dataset imported in bulk, a sensor's feed) tops the list
+ * and says nothing about who is using what; by accounts it's one of the crowd. Only when the
+ * station counted no accounts does it go by records, and says so.
+ */
+export function busiestOf(d: CardData): Busiest | null {
+  const day = (d.day?.accounts?.apps ?? []).filter((a) => a.active > 0);
+  if (day.length >= 3) return { apps: day.map((a) => ({ domain: a.domain, n: a.active })), what: 'active accounts, the last 24 hours' };
+  const minute = (d.now?.accounts?.apps ?? []).filter((a) => a.accounts > 0);
+  if (minute.length) return { apps: minute.map((a) => ({ domain: a.domain, n: a.accounts })), what: 'active accounts, the last minute' };
+  const daily = (d.day?.apps ?? []).filter((a) => a.creates > 0);
+  if (daily.length >= 3) return { apps: daily.map((a) => ({ domain: a.domain, n: a.creates })), what: 'new records, the last 24 hours' };
+  const live = (d.now?.apps ?? []).filter((a) => a.count > 0);
+  if (live.length) return { apps: live.map((a) => ({ domain: a.domain, n: a.count })), what: 'new records, the last minute' };
   return null;
 }
 
@@ -733,9 +763,14 @@ function firstHeard(iso: string, at: number): string {
   return `first heard ${utcClock(iso)} utc${day(Date.parse(iso)) === day(at) ? '' : ' yesterday'}`;
 }
 
-/** The app a post is about, on its own above the busiest: its name, and what the station heard from it. */
+/** The app a post is about, on its own above the busiest: its name, and who the station heard writing it (then how much). */
 function focusBlock(f: Focus, at: number): El {
-  const what = [`${int(f.records)} new ${f.records === 1 ? 'record' : 'records'}`, f.accounts ? `${int(f.accounts)} ${f.accounts === 1 ? 'account' : 'accounts'}` : null].filter(Boolean).join(' · ');
+  const what = [
+    f.accounts ? `${int(f.accounts)} ${f.accounts === 1 ? 'account' : 'accounts'}` : null,
+    f.records ? `${int(f.records)} new ${f.records === 1 ? 'record' : 'records'}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return h(
     { flexDirection: 'column', padding: '22px 26px', borderRadius: 24, background: C.paper },
     h({ fontSize: 20, fontWeight: 700, color: C.leaf }, f.firstSeen ? `new · ${firstHeard(f.firstSeen, at)}` : 'the last 24 hours'),
@@ -748,13 +783,9 @@ function mixCard(d: CardData, art: Art): El | null {
   const mix = mixOf(d);
   if (!mix) return null;
   const focus = focusOf(d);
-  const daily = (d.day?.apps ?? []).filter((a) => a.creates > 0);
-  const live = (d.now?.apps ?? []).filter((a) => a.count > 0);
+  const busiest = busiestOf(d);
   // with an app on its own above them, room for three of the busiest, and never that app again
-  const apps = (daily.length >= 3 ? daily.map((a) => ({ domain: a.domain, n: a.creates })) : live.map((a) => ({ domain: a.domain, n: a.count })))
-    .filter((a) => a.domain !== focus?.domain)
-    .slice(0, focus ? 3 : 5);
-  const appsSpan = daily.length >= 3 ? 'the last 24 hours' : 'the last minute';
+  const apps = (busiest?.apps ?? []).filter((a) => a.domain !== focus?.domain).slice(0, focus ? 3 : 5);
   const top = Math.max(1, ...apps.map((a) => a.n));
   // the footer's time says when for the station's minute; an older reading says which stretch
   const who = `${mix.share.toFixed(2)}% of active accounts wrote with other apps${mix.span ? ` ${mix.span}` : ''}`;
@@ -778,7 +809,7 @@ function mixCard(d: CardData, art: Art): El | null {
           { width: 1144 - left - 16, height: 574, background: C.leafTint, padding: '40px 40px 36px' },
           focus ? focusBlock(focus, d.at) : null,
           apps.length ? h({ fontSize: 30, fontWeight: 700, color: C.leaf, marginTop: focus ? 'auto' : 0 }, 'busiest elsewhere') : null,
-          apps.length ? h({ fontSize: 22, color: C.soft, marginTop: 4 }, `new records, ${appsSpan}`) : null,
+          apps.length && busiest ? h({ fontSize: 22, color: C.soft, marginTop: 4 }, busiest.what) : null,
           h(
             { flexDirection: 'column', gap: 18, marginTop: focus ? 18 : 'auto' },
             ...apps.map((a) =>

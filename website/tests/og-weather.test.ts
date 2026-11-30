@@ -17,6 +17,7 @@ import {
 } from '../server/og-weather.js';
 import {
   bigNumber,
+  busiestOf,
   CARDS,
   changeText,
   chartTop,
@@ -44,7 +45,9 @@ import {
   usualChip,
   usualOf,
   USUAL_EDGES,
+  focusOf,
   type CardData,
+  type DayHistory,
 } from '../server/og-weather-cards.js';
 import type { HostHistory, IdentityDay } from '../server/weather-hosts.js';
 import type { Normal } from '../server/weather-almanac.js';
@@ -425,6 +428,37 @@ describe('og weather: the cards', () => {
     expect(texts(drawCard('mix', data({ day: null }), art))).toEqual(expect.arrayContaining(['grain.social', 'new records, the last minute']));
   });
 
+  it("lists the apps by the accounts that wrote them, so one account's bulk import doesn't top it", async () => {
+    const art = await cardArt();
+    // nov 30 2026: mapdok.com wrote 2.5 million records (a places dataset, imported) from 3 accounts
+    const byRecords = [
+      { domain: 'mapdok.com', creates: 2_465_589, prevCreates: 0, collections: [], accounts: 3 },
+      { domain: 'teal.fm', creates: 208_659, prevCreates: 0, collections: [], accounts: 252 },
+      { domain: 'standard.site', creates: 22_724, prevCreates: 0, collections: [], accounts: 2060 },
+    ];
+    const app = (domain: string, active: number) => ({ domain, active, prevActive: 0, collections: [] });
+    const accounts = { apps: [app('sprk.so', 2242), app('standard.site', 2060), app('puzzmo.com', 479), app('teal.fm', 252), app('mapdok.com', 3)] } as unknown as NonNullable<DayHistory['accounts']>;
+    const d = data({ day: { ...data().day!, apps: byRecords, accounts } });
+    expect(busiestOf(d)?.what).toBe('active accounts, the last 24 hours');
+    const words = texts(drawCard('mix', d, art));
+    expect(words).toEqual(expect.arrayContaining(['busiest elsewhere', 'active accounts, the last 24 hours', 'sprk.so', '2,242', 'standard.site', '2,060', 'puzzmo.com']));
+    expect(words).not.toContain('new records, the last 24 hours');
+    expect(words).not.toContain('2.5 million');
+    // fifth of five: on the list, but at the bottom with a bar the size of its 3 accounts
+    expect(words.indexOf('mapdok.com')).toBeGreaterThan(words.indexOf('teal.fm'));
+
+    // an app the post is about leads with its accounts, and one the day's records missed is still found by them
+    expect(texts(drawCard('mix', { ...d, focus: 'standard.site' }, art))).toEqual(expect.arrayContaining(['standard.site', '2,060 accounts · 22,724 new records']));
+    expect(texts(drawCard('mix', { ...d, focus: 'puzzmo.com' }, art))).toEqual(expect.arrayContaining(['puzzmo.com', '479 accounts']));
+    expect(focusOf({ ...d, focus: 'puzzmo.com' })).toEqual({ domain: 'puzzmo.com', accounts: 479, records: null, firstSeen: null });
+
+    // no day's accounts: the last minute's, then records, and the card says which
+    const minute = fromStation({ ...STATION, accounts: { ...STATION.accounts, apps: [{ domain: 'sprk.so', accounts: 9, collections: [] }] } }) as Reading;
+    expect(busiestOf(data({ now: minute }))).toEqual({ apps: [{ domain: 'sprk.so', n: 9 }], what: 'active accounts, the last minute' });
+    expect(busiestOf(data())?.what).toBe('new records, the last 24 hours');
+    expect(busiestOf(EMPTY)).toBeNull();
+  });
+
   it("draws other people's names as shapes, never markup, and long ones don't break it", async () => {
     const hostile = '</svg><script>alert(1)</script>&amp;"';
     const long = `${'a'.repeat(63)}.${'b'.repeat(63)}`;
@@ -511,7 +545,7 @@ describe('og weather: the function', () => {
     const drawn: string[][] = [];
     const h = createOgWeatherHandlers({ read: async () => withNew(), render: async (card) => (drawn.push(texts(card)), PNG), log: () => undefined });
     await get(h, '?card=mix&app=songnario.app');
-    expect(drawn[0]).toEqual(expect.arrayContaining(['songnario.app', 'new · first heard 11:50 utc', '1,500 new records · 60 accounts', 'busiest elsewhere']));
+    expect(drawn[0]).toEqual(expect.arrayContaining(['songnario.app', 'new · first heard 11:50 utc', '60 accounts · 1,500 new records', 'busiest elsewhere']));
     // one of the day's apps, with three of the busiest under it and never itself again
     await get(h, '?card=mix&app=teal.fm');
     expect(drawn[1]).toEqual(expect.arrayContaining(['teal.fm', 'the last 24 hours', '15,527 new records', 'new records, the last 24 hours', 'rocksky.app', 'standard.site']));

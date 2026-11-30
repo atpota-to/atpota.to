@@ -44,7 +44,7 @@ export const TOPICS: readonly Topic[] = [
     description:
       "how much of the atmosphere isn't bluesky: the diversity index (the share of active accounts writing with other apps, and how many apps they're spread across), which apps are busiest, and which are new, read live from the firehose.",
     card: 'mix',
-    alt: 'the diversity index on its scale as it was when this was shared, and the busiest apps outside bluesky over the last 24 hours.',
+    alt: 'the diversity index on its scale as it was when this was shared, and the apps outside bluesky with the most active accounts over the last 24 hours.',
     lens: ['window', 'measure', 'unit', 'compare'],
     nudge: 'psst. ask me how the diversity index works (◕‿◕)',
   },
