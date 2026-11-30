@@ -90,19 +90,33 @@ export function guidanceForAgent() {
 export class GuidanceError extends Error {}
 
 /**
+ * The text and arenas an item would be stored with: whitespace folded, arenas
+ * checked and put in order. Throws a GuidanceError when either is unusable.
+ */
+export function normaliseGuidance({ text, arenas }) {
+  const clean = String(text ?? '').trim().replaceAll(/\s+/g, ' ');
+  if (!clean || clean.length > MAX_TEXT) throw new GuidanceError(`text must be 1 to ${MAX_TEXT} characters`);
+  const where = cleanArenas(arenas ?? PUBLIC_ARENAS);
+  if (!where) throw new GuidanceError(`arenas must be some of ${GUIDANCE_ARENAS.join(', ')}`);
+  return { text: clean, arenas: where };
+}
+
+/** The id of an active item with exactly this kind, text and arenas, or null. */
+export function activeGuidanceId(kind, text, arenas) {
+  return db.db.prepare(
+    'SELECT id FROM guidance WHERE kind = ? AND text = ? AND arenas = ? AND removed_at IS NULL',
+  ).get(kind, text, arenas.join(','))?.id ?? null;
+}
+
+/**
  * Add an item. An identical active one (same kind, text and arenas) is not
  * added twice; its id comes back instead.
  */
 export function addGuidance({ kind, text, arenas, authorDid = null, sourceUri = null, oncePerSource = false }) {
   if (!GUIDANCE_KINDS.includes(kind)) throw new GuidanceError('unknown kind');
-  const clean = String(text ?? '').trim().replaceAll(/\s+/g, ' ');
-  if (!clean || clean.length > MAX_TEXT) throw new GuidanceError(`text must be 1 to ${MAX_TEXT} characters`);
-  const where = cleanArenas(arenas ?? PUBLIC_ARENAS);
-  if (!where) throw new GuidanceError(`arenas must be some of ${GUIDANCE_ARENAS.join(', ')}`);
-  const existing = db.db.prepare(
-    'SELECT id FROM guidance WHERE kind = ? AND text = ? AND arenas = ? AND removed_at IS NULL',
-  ).get(kind, clean, where.join(','));
-  if (existing) return { id: existing.id, added: false };
+  const { text: clean, arenas: where } = normaliseGuidance({ text, arenas });
+  const existing = activeGuidanceId(kind, clean, where);
+  if (existing) return { id: existing, added: false };
   if (sourceUri && oncePerSource) {
     const same = db.db.prepare('SELECT id FROM guidance WHERE source_uri = ? AND removed_at IS NULL').get(sourceUri);
     if (same) return { id: same.id, added: false };

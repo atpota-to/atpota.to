@@ -144,13 +144,22 @@ test('/memory takes log versions and guidance calls beside person notes', async 
     const list = await (await post({ guidance: 'list' })).json();
     assert.ok(list.items.length > 0 && list.items.every((g) => g.id && g.text && g.arenas.length));
 
+    // Poe's add is a proposal: nothing is saved until the operator says yes
+    // (guidance-proposals.test.js follows it the rest of the way).
+    const before = guidance.listGuidance().active.length;
     const added = await post({ guidance: 'add', text: 'headliner gets its own heading', arenas: ['dispatch'], dmId: 'dm-live', operatorDid: ADMIN });
     assert.equal(added.status, 200);
-    const { id, item } = await added.json();
-    assert.equal(item.kind, 'rule');
-    assert.equal(item.authorDid, ADMIN);
-    // A second lesson from the same DM is its own rule.
-    assert.equal((await (await post({ guidance: 'add', text: 'one more', arenas: ['dispatch'], dmId: 'dm-live', operatorDid: ADMIN })).json()).added, true);
+    const proposal = await added.json();
+    assert.equal(proposal.proposed, true);
+    assert.equal(proposal.text, 'headliner gets its own heading');
+    assert.match(proposal.note, /not saved yet/);
+    assert.equal(guidance.listGuidance().active.length, before, 'nothing saved yet');
+    // A second lesson from the same DM is its own proposal.
+    assert.equal((await (await post({ guidance: 'add', text: 'one more', arenas: ['dispatch'], dmId: 'dm-live', operatorDid: ADMIN })).json()).proposed, true);
+    // A rule that is already active isn't proposed again.
+    const { id } = guidance.addGuidance({ kind: 'rule', text: 'already kept', arenas: ['dispatch'], authorDid: ADMIN });
+    const again = await (await post({ guidance: 'add', text: 'already  kept', arenas: ['dispatch'], dmId: 'dm-live', operatorDid: ADMIN })).json();
+    assert.deepEqual(again, { proposed: false, alreadyThere: true, id });
     assert.equal((await post({ guidance: 'add', text: 'x', arenas: ['dispatch'], dmId: 'dm-done', operatorDid: ADMIN })).status, 409, 'only a DM being answered now');
     assert.equal((await post({ guidance: 'add', text: 'x', arenas: ['dispatch'], dmId: 'dm-live', operatorDid: OTHER })).status, 409);
     assert.equal((await post({ guidance: 'add', text: 'x', arenas: ['nowhere'], dmId: 'dm-live', operatorDid: ADMIN })).status, 400);

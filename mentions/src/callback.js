@@ -31,7 +31,8 @@ import { receiveWeatherDraft, handleWeatherDraft } from './weather-posts.js';
 import { handlePostProposal } from './operator-posts.js';
 import { handleDraftCall, receiveDraftDone, previewFor, sendOutbox } from './dispatch-drafts.js';
 import { handleAdmin } from './admin.js';
-import { GuidanceError, addGuidance, getGuidance, guidanceForAgent, retireGuidance } from './guidance.js';
+import { GuidanceError, getGuidance, guidanceForAgent, retireGuidance } from './guidance.js';
+import { proposeGuidance } from './guidance-proposals.js';
 import { logMemoryVersion, validateLog } from './memory-log.js';
 
 // A whole issue of the dispatch, as markdown, is the biggest thing sent here.
@@ -296,7 +297,8 @@ async function handleMemory(req, res) {
  * { guidance: "list" } answers every active item for the agent to sort by
  * arena. { guidance: "add" | "remove" } comes from Poe in a DM it is answering
  * right now (dmId and operatorDid, checked like the draft desk's), when the
- * operator asked it to remember or drop a rule. Poe can't take down a lesson:
+ * operator asked it to remember or drop a rule. An add is only a proposal until
+ * the operator says yes (guidance-proposals.js). Poe can't take down a lesson:
  * those are an admin's, and public.
  */
 function handleGuidance(body, res) {
@@ -308,10 +310,11 @@ function handleGuidance(body, res) {
   }
   try {
     if (body.guidance === 'add') {
-      const { id, added } = addGuidance({
-        kind: 'rule', text: body.text, arenas: body.arenas, authorDid: dm.operator_did, sourceUri: `dm:${dm.message_id}`,
-      });
-      return send(res, 200, { id, added, item: getGuidance(id) });
+      // Proposed, not saved: the operator sees the rule under Poe's reply and it
+      // is kept on their yes (guidance-proposals.js).
+      return send(res, 200, proposeGuidance({
+        dmId: dm.message_id, operatorDid: dm.operator_did, text: body.text, arenas: body.arenas,
+      }));
     }
     if (body.guidance === 'remove') {
       const item = getGuidance(Number(body.id));

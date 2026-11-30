@@ -894,8 +894,9 @@ operator: "yes" ──► create the document in atpota.to's repo ──► anno
 
 **What Poe learns from the edits.** Feedback in a DM on how issues should be
 written ("lead the weather with the link", "check the code before framing an
-argument") becomes standing guidance for the `dispatch` arena: Poe saves it with
-`save_guidance` when the operator asks it to remember, or the operator DMs
+argument") becomes standing guidance for the `dispatch` arena: Poe proposes it
+with `save_guidance` when the operator asks it to remember, and it is kept when
+the operator answers yes to the rule shown under Poe's reply, or the operator DMs
 `dispatch: ...` directly. Every drafting session follows it. When a few pile up,
 fold them into `bot/agent/skills/dispatch-issue.md` (or `dispatch-weather.md`)
 and retire them on the admin page.
@@ -1154,8 +1155,15 @@ read and write each slot, in which arena, is one table,
   `dispatch`, `operator-dm`). Lessons from an admin's `remember:` post (public,
   published as `to.atpota.poe.lesson` records, `npm run lessons`), private
   `style:` voice notes, and rules: a DM starting `dispatch:`, `weather:`,
-  `website:` or `bluesky:`, one Poe saved with `save_guidance` when the operator
-  asked it to remember, or one added on the admin page. The agent reads them
+  `website:` or `bluesky:`, one Poe proposed with `save_guidance` when the
+  operator asked it to remember, or one added on the admin page. A rule Poe
+  proposes is not saved at once: it waits in `guidance_proposal`
+  (`src/guidance-proposals.js`), shows under Poe's DM reply exactly as it would
+  be saved, and is kept when the operator's next message is a plain yes (several
+  from one reply are kept or dropped together; a reply that already asks for a yes
+  to something else sets them aside and says so). Before 2026-11-30 Poe's wording
+  was saved without the operator seeing it, and guidance wins over Poe's other
+  instructions in every turn of its arenas. The agent reads them
   all through `POST /memory` (`{ guidance: "list" }`) and gives every turn the
   ones for its arena, as instructions. Until 2026-11-02 lessons and style notes
   were two tables sent only with Bluesky replies; both were copied in.
