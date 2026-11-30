@@ -37,6 +37,22 @@ export const weatherPageOf = (page) => (typeof page === 'string' && Object.hasOw
 /** The address a weather post's card links: the page Poe named, or the whole report. */
 export const weatherPageUrl = (page) => (weatherPageOf(page) ? `${WEATHER_PAGE}/${page}` : WEATHER_PAGE);
 
+/** An app as the weather station names it: its namespace's domain, two labels (weather-posts.js DOMAIN). */
+const APP_DOMAIN = /^[a-z0-9-]{1,63}\.[a-z0-9-]{1,63}$/;
+
+/**
+ * The app a post's card shows on its own (the website's mix card, `&app=`), from the one Poe
+ * named with its page: only if the post's own text names it too, as its domain or its
+ * @handle, so the card can't feature an app the post doesn't talk about. Null otherwise. The
+ * website draws it only if the station heard it in the last 24 hours (og-weather-cards.ts
+ * focusOf), so an address can't put a name of its own on the card either.
+ */
+export function cardAppOf(app, text) {
+  if (typeof app !== 'string' || !APP_DOMAIN.test(app) || typeof text !== 'string') return null;
+  const named = new RegExp(`(?:^|[^a-z0-9.-])${app.replace(/[.-]/g, '\\$&')}(?![a-z0-9-]|\\.[a-z0-9])`, 'i');
+  return named.test(text) ? app : null;
+}
+
 /** The links a weather post may carry: the report and its pages. Its card links one whatever the text says. */
 const WEATHER_LINKS = new Set([WEATHER_PAGE, ...Object.keys(WEATHER_PAGES).map(weatherPageUrl)]);
 
