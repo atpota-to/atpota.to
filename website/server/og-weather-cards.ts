@@ -673,18 +673,8 @@ export function accountsTop(max: number): number {
   return Math.max(step, Math.ceil((max * 1.08) / step) * step);
 }
 
-/**
- * Where a point's label goes in a chart `height` tall: over its dot or under it, as asked,
- * unless that would put it outside the chart, when it takes the other side. Over a point
- * near the top it used to run up into the header: with the busiest hour the latest one,
- * "busiest hour 214k" sat on top of "active in the last hour" (2026-11-30).
- */
-export function labelTop(y: number, height: number, above: boolean): number {
-  const over = y - 64;
-  const under = y + 22;
-  if (above) return over >= 0 ? over : under;
-  return y < height - 70 ? under : over;
-}
+/** How far above its dot the trend chart's label for an hour sits. */
+const LABEL_RISE = 64;
 
 function dot(cx: number, cy: number, color: string, size = 22): El {
   return h({ position: 'absolute', left: cx - size / 2, top: cy - size / 2, width: size, height: size, borderRadius: 999, background: C.card, border: `6px solid ${color}` });
@@ -718,7 +708,7 @@ function trend(d: CardData, art: Art): El | null {
       {
         position: 'absolute',
         left: Math.min(W - 230, Math.max(0, q.x - 115)),
-        top: labelTop(q.y, H, above),
+        top: above ? q.y - LABEL_RISE : q.y + 22,
         width: 230,
         justifyContent: 'center',
         fontSize: 24,
@@ -759,9 +749,11 @@ function trend(d: CardData, art: Art): El | null {
         h({ position: 'absolute', left: 8, top: chart.y(top) + 4, fontSize: 20, color: C.muted }, fmt(top)),
         h({ position: 'absolute', left: 8, top: chart.y(top / 2) + 4, fontSize: 20, color: C.muted }, fmt(top / 2)),
         dot(hi.x, hi.y, C.bsky),
-        label(hi, `busiest hour ${fmt(busiest.rate)}`, true, C.bsky),
+        // above its dot only while that stays inside the chart: higher, it runs into the title or the
+        // number in the corner (accounts peak late in the day, under the corner's number)
+        label(hi, `busiest hour ${fmt(busiest.rate)}`, hi.y - LABEL_RISE >= 0, C.bsky),
         quietest !== busiest ? dot(lo.x, lo.y, C.skin) : null,
-        quietest !== busiest ? label(lo, `quietest ${fmt(quietest.rate)}`, false, C.brown) : null,
+        quietest !== busiest ? label(lo, `quietest ${fmt(quietest.rate)}`, lo.y < H - 70 ? false : true, C.brown) : null,
         busiest !== hours.at(-1) && quietest !== hours.at(-1) ? dot(last.x, last.y, C.ink, 18) : null,
       ),
       h(

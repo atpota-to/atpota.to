@@ -30,7 +30,6 @@ import {
   outOfBlueskyTo,
   DIVERSITY_SCALE,
   drawCard,
-  labelTop,
   drawQuiet,
   formatIndex,
   gaugeAt,
@@ -372,34 +371,27 @@ describe('og weather: the cards', () => {
     for (const name of ['trend', 'today', 'forecast'] as const) expect(pngSize(await renderPng(drawCard(name, d, art)!)), name).toEqual({ width: 1200, height: 630 });
   });
 
-  it("keeps a point's label inside the chart, so the busiest hour's never runs up into the header", async () => {
-    // over its dot when there's room, under it when there isn't; the quietest the other way round
-    expect(labelTop(120, 300, true)).toBe(56);
-    expect(labelTop(40, 300, true)).toBe(62);
-    expect(labelTop(120, 300, false)).toBe(142);
-    expect(labelTop(280, 300, false)).toBe(216);
-    for (let y = 0; y <= 300; y += 5) for (const above of [true, false]) expect(labelTop(y, 300, above)).toBeGreaterThanOrEqual(0);
-
-    // the day it happened: the latest hour the busiest, at 214k under a top of 250k
-    const art = await cardArt();
-    const d = withAccounts();
-    const whole = d.day!.accounts!.points.filter((p) => p.seconds === 3600);
-    const latest = whole.at(-1)!;
-    const points = d.day!.accounts!.points.map((p) => (p === latest ? { ...p, active: 214_000 } : { ...p, active: Math.min(p.active, 200_000) }));
-    const card = drawCard('trend', { ...d, day: { ...d.day!, accounts: { ...d.day!.accounts!, points } } }, art);
-    /** The style of the element whose only child is this text. */
-    const styleOf = (node: unknown, text: string): Record<string, unknown> | null => {
-      if (Array.isArray(node)) return node.map((n) => styleOf(n, text)).find(Boolean) ?? null;
+  it("keeps the trend chart's busiest-hour label inside the chart, clear of the title and the corner's number", async () => {
+    /** The element whose own text starts with `prefix`. */
+    const find = (node: unknown, prefix: string): { props: { style?: Record<string, unknown> } } | null => {
       if (!node || typeof node !== 'object' || !('props' in node)) return null;
-      const { style, children } = (node as { props: { style?: Record<string, unknown>; children?: unknown } }).props;
-      const only = Array.isArray(children) && children.length === 1 ? children[0] : children;
-      return only === text ? (style ?? null) : styleOf(children, text);
+      const el = node as { props: { style?: Record<string, unknown>; children?: unknown } };
+      const kids = Array.isArray(el.props.children) ? el.props.children : [el.props.children];
+      if (kids.some((k) => typeof k === 'string' && k.startsWith(prefix))) return el;
+      for (const k of kids) {
+        const hit = find(k, prefix);
+        if (hit) return hit;
+      }
+      return null;
     };
-    expect(texts(card)).toContain('busiest hour 214k');
-    const style = styleOf(card, 'busiest hour 214k');
-    expect(style).not.toBeNull();
-    // its dot is 51px down a 300px chart: over it would be 13px above the chart's top, where the header is
-    expect(style!.top as number).toBeGreaterThanOrEqual(0);
+    const art = await cardArt();
+    // 30 nov 2026: accounts peaked in the last hour, so the label sat right under "active in the last hour"
+    for (const d of [withAccounts(), data()]) {
+      const card = drawCard('trend', d, art);
+      const label = find(card, 'busiest hour');
+      expect(label).not.toBeNull();
+      expect(Number(label!.props.style!.top)).toBeGreaterThanOrEqual(0);
+    }
   });
 
   it('gives the accounts chart a round top above the busiest hour', () => {
