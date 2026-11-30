@@ -354,6 +354,80 @@ function readable(draft) {
   };
 }
 
+// --- what the operator changed ---------------------------------------------------------
+//
+// Every save keeps a version (dispatch_draft_version), tagged `drafting` when Poe
+// wrote it in its drafting session and `dm:<id>` when it was an edit the operator
+// asked for in a DM. The difference between Poe's last draft of its own and the
+// newest version is what the operator wanted done differently: the clearest
+// lesson there is. Poe reads it with read_dispatch_edits when the operator asks
+// what it learned, and proposes rules with save_guidance, which the operator
+// keeps or drops (guidance-proposals.js). Nothing here changes guidance itself.
+
+const EDIT_PARAGRAPH_CHARS = 500;
+const EDIT_BUDGET_CHARS = 8000;
+
+/** Paragraphs of an issue's markdown, whitespace folded. */
+const paragraphs = (markdown) => String(markdown ?? '').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+
+/**
+ * The runs of paragraphs that differ between two lists, in order: each
+ * { before: [...], after: [...] }. A longest-common-subsequence diff, which is
+ * plenty for an issue of a few dozen paragraphs.
+ */
+export function paragraphDiff(a, b) {
+  const n = a.length;
+  const m = b.length;
+  const lcs = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+  }
+  const hunks = [];
+  let hunk = null;
+  const flush = () => { if (hunk) hunks.push(hunk); hunk = null; };
+  let i = 0;
+  let j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && a[i] === b[j]) { flush(); i++; j++; continue; }
+    hunk ??= { before: [], after: [] };
+    if (j >= m || (i < n && lcs[i + 1][j] >= lcs[i][j + 1])) hunk.before.push(a[i++]);
+    else hunk.after.push(b[j++]);
+  }
+  flush();
+  return hunks;
+}
+
+const clipParagraph = (text) => (text.length > EDIT_PARAGRAPH_CHARS ? `${text.slice(0, EDIT_PARAGRAPH_CHARS - 1)}…` : text);
+
+/** What changed between Poe's last draft of `draft` and its newest version. */
+export function draftEdits(draft) {
+  const versions = db.prepare('SELECT * FROM dispatch_draft_version WHERE draft_id = ? ORDER BY version').all(draft.id);
+  const rounds = versions.filter((v) => v.saved_by.startsWith('dm:')).length;
+  const newest = versions.at(-1);
+  const own = versions.filter((v) => v.saved_by === 'drafting').at(-1);
+  const issue = {
+    title: draft.title ?? '', status: draft.status,
+    ...(draft.document_rkey && draft.status === 'published' ? { published: pageUrls(draft.document_rkey)[0] } : {}),
+  };
+  if (!own || !newest || own.version === newest.version) {
+    return { issue, rounds, changes: [], note: rounds ? 'nothing changed after your last draft' : 'the operator asked for no edits' };
+  }
+  const out = { issue, rounds, from: own.version, to: newest.version, changes: [], truncated: false };
+  if (own.title !== newest.title) out.title = { before: own.title, after: newest.title };
+  if ((own.description ?? '') !== (newest.description ?? '')) {
+    out.description = { before: own.description ?? '', after: newest.description ?? '' };
+  }
+  let budget = EDIT_BUDGET_CHARS;
+  for (const hunk of paragraphDiff(paragraphs(own.markdown), paragraphs(newest.markdown))) {
+    const shown = { before: hunk.before.map(clipParagraph), after: hunk.after.map(clipParagraph) };
+    const size = [...shown.before, ...shown.after].reduce((sum, p) => sum + p.length, 0);
+    if (size > budget) { out.truncated = true; break; }
+    budget -= size;
+    out.changes.push(shown);
+  }
+  return out;
+}
+
 // One save at a time per draft: a save looks cards up between reading the
 // draft and writing the next version.
 const saving = new Map();
@@ -437,7 +511,7 @@ export async function handleDraftCall(body, deps = defaultDeps) {
   const call = body?.dispatchDraft;
   const caller = body && typeof body === 'object' && !Array.isArray(body) ? callerOf(body) : null;
   if (!caller || !call || typeof call !== 'object' || Array.isArray(call) ||
-      !['read', 'save', 'propose_publish', 'start', 'propose_correction'].includes(call.action) ||
+      !['read', 'save', 'propose_publish', 'start', 'propose_correction', 'edits'].includes(call.action) ||
       (call.issue != null && (typeof call.issue !== 'string' || call.issue.length > 300)) ||
       (call.title != null && typeof call.title !== 'string') ||
       (call.description != null && typeof call.description !== 'string') ||
@@ -465,6 +539,14 @@ export async function handleDraftCall(body, deps = defaultDeps) {
     }
     if (overBudget(`dm:${caller.dmId}`, CALLS_PER_DM)) return { status: 429, body: { error: 'TooManyCalls' } };
     if (call.action === 'start') return startFromDm(caller, call.guidance ?? null, deps);
+    if (call.action === 'edits') {
+      // What the operator changed, for Poe to learn from (draftEdits). The draft
+      // in review, or a published issue, "latest" by default once there is none.
+      const target = call.issue != null ? publishedDraft(call.issue)
+        : currentDraft() ? { draft: currentDraft() } : publishedDraft('latest');
+      if (!target.draft) return { status: 200, body: { found: false, reason: target.reason } };
+      return { status: 200, body: { found: true, ...draftEdits(target.draft) } };
+    }
     if (call.issue != null || call.action === 'propose_correction') {
       // An issue that is already live: read as published, or corrected.
       if (call.action !== 'read' && call.action !== 'propose_correction') {
@@ -808,6 +890,12 @@ async function publishDraft(proposal, deps) {
 
   const [page, other] = pageUrls(draft.document_rkey);
   const lines = [`it's live ⸜(｡˃ ᵕ ˂ )⸝ ${page}`, `(and ${other}). leaflet emails it to subscribers within a few minutes.`];
+  // The edits are the best teacher for next week's issue: offer to learn from them.
+  const rounds = draftEdits(draft).changes.length;
+  if (rounds) {
+    lines.push('', `you changed ${rounds === 1 ? 'one part' : `${rounds} parts`} of my draft. ask me what i learned from your edits ` +
+      "and i'll suggest a rule or two for next time, for you to keep or drop.");
+  }
   if (proposal.announcement) {
     const announced = await deps.announce({
       rkey: draft.document_rkey, text: proposal.announcement,

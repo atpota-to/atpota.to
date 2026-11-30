@@ -897,7 +897,17 @@ written ("lead the weather with the link", "check the code before framing an
 argument") becomes standing guidance for the `dispatch` arena: Poe proposes it
 with `save_guidance` when the operator asks it to remember, and it is kept when
 the operator answers yes to the rule shown under Poe's reply, or the operator DMs
-`dispatch: ...` directly. Every drafting session follows it. When a few pile up,
+`dispatch: ...` directly. Every drafting session follows it.
+
+The edits themselves are kept: every save is a version, tagged `drafting` when Poe
+wrote it and `dm:<id>` when the operator asked for it. The draft desk's `edits`
+action (`draftEdits` in `src/dispatch-drafts.js`, operator DMs only) diffs Poe's
+last draft of its own against the newest version, paragraph by paragraph, with
+the title and description, and Poe reads it with `read_dispatch_edits`. When an
+issue goes live after edits, the "it's live" DM says how many parts changed and
+offers to learn from them; asked what it learned, Poe proposes one to three
+rules, and the operator keeps or drops each with a yes or no, like any other
+proposed rule. When a few pile up,
 fold them into `bot/agent/skills/dispatch-issue.md` (or `dispatch-weather.md`)
 and retire them on the admin page.
 
