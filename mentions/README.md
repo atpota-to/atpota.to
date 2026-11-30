@@ -996,7 +996,13 @@ than from the page's og:image, in the design that suits the
 post: the named page's own (`WEATHER_PAGES`), or else the kind's (`CARD_FOR`): the
 sky for a storm, the barometer and today so far for an hour off usual and for the
 daily report, the other apps for a mixed sky or a new one (a new app's card shows
-that app on its own, `&app=`). Until Poe could name a page, a
+that app on its own, `&app=`). With the `diversity` page Poe may name an app too, and
+the draft carries it as `app`; the card shows it on its own only if the post's text
+names it as well, as its domain or its @handle (`cardAppOf` in `gates/weather.js`), so
+a card can't feature an app the post doesn't talk about, and the website draws it only
+if the station heard it in the last 24 hours. On 2026-11-30 a post about standard.site's
+2,060 accounts went out over a card topped by mapdok.com, 2.5 million records from 3
+accounts; the cards now lead with accounts. Until Poe could name a page, a
 daily report about accounts moving house (2026-10-30) went out under the whole
 report and the day's chart, and until 2026-11-17 a daily report's "low 99 at 07:47"
 went out over the last 24 hours by the hour, whose quietest hour was 232. The card is
