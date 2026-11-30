@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { currentSection, findAskableRoot, getAskableSelection, isAskableLength, normalizeSelection, pillPosition } from '../src/poe/selection.js';
+import { MAX_SELECTION } from '../src/poe/client.js';
+import { clipAtWord, currentSection, explainerSelection, findAskableRoot, getAskableSelection, isAskableLength, normalizeSelection, pillPosition } from '../src/poe/selection.js';
 import { hasModifier, isSlashShortcut, isTypingTarget, otherModalOpen } from '../src/poe/shortcuts.js';
 
 afterEach(() => {
@@ -229,5 +230,22 @@ describe('current section for "summarize this section"', () => {
 
     // above every heading: the first one
     expect(currentSection(root, -9000)!.title).toBe('Understanding Bluesky');
+  });
+});
+
+describe('a "what\'s this?" answer as the next question\'s selection', () => {
+  it('puts the question and its answer on one line', () => {
+    expect(explainerSelection("what's the diversity index?", "it's how much of the sky isn't bluesky.\n\n- the share outside `app.bsky.*`\n- the spread (◕‿◕)")).toBe(
+      "what's the diversity index? it's how much of the sky isn't bluesky. - the share outside `app.bsky.*` - the spread (◕‿◕)",
+    );
+  });
+
+  it('stays within what a request can carry, cut at a word with "…"', () => {
+    const text = explainerSelection('how does the forecast work?', 'usual running memory '.repeat(200));
+    expect(MAX_SELECTION).toBe(2000);
+    expect(text.length).toBeLessThanOrEqual(MAX_SELECTION);
+    expect(text.startsWith('how does the forecast work? usual running memory')).toBe(true);
+    expect(text).toMatch(/(usual|running|memory)…$/);
+    expect(clipAtWord('short', 10)).toBe('short');
   });
 });
