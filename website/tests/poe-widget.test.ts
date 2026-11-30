@@ -2,7 +2,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NOTE_CODES } from '../src/poe/storage.js';
+import { NOTE_CODES, type NoteCode } from '../src/poe/storage.js';
 import { DIGGING_LINES, POE_BLUESKY_URL, noteCopy, waitPhrase } from '../src/poe/copy.js';
 import { mountPoe, unmountPoe } from '../src/poe/index.js';
 import { BLINK_MS, CHEER_MS, NAP_AFTER_MS, WAKE_MS, WAVE_MS, idleGap } from '../src/poe/idle.js';
@@ -93,6 +93,8 @@ function pageshow(persisted: boolean): Event {
 
 const stored = () => JSON.parse(window.sessionStorage.getItem('poe:transcript') ?? '[]') as Array<Record<string, unknown>>;
 const bubbles = () => Array.from(document.querySelectorAll<HTMLElement>('.poe-msg:not(.poe-msg--greeting)'));
+const chips = () => Array.from(document.querySelectorAll('.poe-chips .poe-chip')).map((c) => c.textContent);
+const retryButtons = () => Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-action="retry"]'));
 
 let widget: PoeWidget;
 
@@ -125,6 +127,7 @@ afterEach(() => {
   unmountPoe();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  delete document.documentElement.dataset.weatherTopic;
 });
 
 /* ---------- tests ---------- */
@@ -154,7 +157,10 @@ describe('mount', () => {
   it('shows the page context chip and the mock copy', () => {
     mount();
     expect($('.poe-context').textContent).toBe("you're on: atpota.to home");
-    expect($('.poe-msg--greeting').textContent).toContain("hi! i'm poe. paste an at:// link or a handle, or ask me anything about atproto and bluesky.");
+    // what poe can do here, the weather included, and that signing in lets it remember you
+    expect($('.poe-msg--greeting').textContent).toContain(
+      "hi! i'm poe. paste an at:// link or a handle, or ask me anything about atproto, bluesky or the atmosphere's weather. sign in and i'll remember you next time.",
+    );
     expect(Array.from(document.querySelectorAll('.poe-chip')).map((c) => c.textContent)).toEqual(["what's a labeler?", 'can my domain be my handle?', 'what is an at:// link?']);
     expect($('.poe-foot').textContent).toBe('poe can get things wrong, so it shows where it looked. press / on any page to open it.');
     // touch screens have no "/" to press: that part is .only-hover (display: none on touch)
@@ -174,6 +180,49 @@ describe('mount', () => {
     expect($('.poe-context').textContent).toBe('reading: how to use bluesky to grow your brand');
     expect($('.poe-context svg')).not.toBeNull();
     expect(Array.from(document.querySelectorAll('.poe-chip')).map((c) => c.textContent)).toEqual(['explain starter packs', "what's a custom feed?", 'summarize this section']);
+  });
+
+  it('fits the line and the suggestions to the weather report and each of its pages', () => {
+    setPage('weather');
+    mount();
+    expect($('.poe-context').textContent).toBe("you're on: the atmosphere weather report");
+    expect(chips()).toEqual(["how's the sky right now?", "what's the busiest app today?", "what's a lexicon?"]);
+    unmountPoe();
+
+    // /weather/hosts is weather/index.html with <html data-weather-topic="hosts"> (build/weather-topics.ts)
+    document.documentElement.dataset.weatherTopic = 'hosts';
+    window.history.replaceState(null, '', '/weather/hosts');
+    mount();
+    expect($('.poe-context').textContent).toBe("you're on: pds hosts, in the weather report");
+    expect(chips()).toEqual(["what's a pds?", 'can i run my own pds?', 'which hosts are growing fastest?']);
+  });
+
+  it('on the dispatch: its list, and an issue, which it can summarize', () => {
+    setPage('blog', 'this is my blog! highlight anything in a post and ask me about it.');
+    window.history.replaceState(null, '', '/blog');
+    mount();
+    expect($('.poe-context').textContent).toBe("you're on: poe's atmosphere dispatch");
+    expect(chips()).toEqual(["what's in the latest issue?", 'do you really write this yourself?', "what's leaflet?"]);
+    unmountPoe();
+
+    document.querySelector('main')!.insertAdjacentHTML('afterbegin', '<article class="post" data-poe-askable><h1 class="post__title" id="post-title">The Week Tangled Went Big</h1></article>');
+    window.history.replaceState(null, '', '/blog/3m4abc');
+    mount();
+    expect($('.poe-context').textContent).toBe('reading: the week tangled went big');
+    expect($('.poe-context svg')).not.toBeNull();
+    expect(chips()).toEqual(['summarize this issue', 'summarize this section', "what's leaflet?"]);
+  });
+
+  it('in a garden: the community one, or someone\'s', () => {
+    setPage('garden', 'psst. flowers like a chat too (◕‿◕)');
+    window.history.replaceState(null, '', '/garden');
+    mount();
+    expect($('.poe-context').textContent).toBe("you're on: the community garden");
+    expect(chips()).toEqual(['where does my flower live?', "what's a record?", 'can other apps see my garden?']);
+    unmountPoe();
+    window.history.replaceState(null, '', '/garden/Alice.bsky.social/flowers');
+    mount();
+    expect($('.poe-context').textContent).toBe("you're on: @alice.bsky.social's garden");
   });
 });
 
@@ -780,6 +829,168 @@ describe('a turn', () => {
     expect(calls[0]!.body).toEqual({ message: 'summarize this section', path: '/', selection: '3. Labelers a special tool called labelers here' });
     expect($('.poe-msg--you .poe-msg__quote').textContent).toBe('"3. Labelers"');
   });
+
+  it('"summarize this issue" shows the issue\'s title and sends no excerpt: the address names the issue for poe to read', async () => {
+    setPage('blog');
+    document.querySelector('main')!.insertAdjacentHTML('afterbegin', '<article class="post" data-poe-askable><h1 class="post__title" id="post-title">the week tangled went big</h1><h2>the weather</h2><p>stormy</p></article>');
+    window.history.replaceState(null, '', '/blog/3m4abc');
+    const { fn, calls } = fakeFetch(() => okStream([['done', { text: 'ok', links: [] }]]));
+    mount(fn);
+    widget.open({ via: 'keyboard' });
+    $<HTMLButtonElement>('button[data-chip="summarize this issue"]').click();
+    await until(() => !widget.isBusy);
+    expect(calls[0]!.body).toEqual({ message: 'summarize this issue', path: '/blog/3m4abc' });
+    expect($('.poe-msg--you .poe-msg__quote').textContent).toBe('"the week tangled went big"');
+  });
+});
+
+describe('when a turn fails', () => {
+  const failing = (code: string) => okStream([['error', { code, message: 'x' }]]);
+  const json = (status: number, code: string, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify({ error: { code } }), { status, headers: { 'content-type': 'application/json', ...headers } });
+
+  it('offers "try again", which sends the question again just as it went', async () => {
+    setPage('guide');
+    let fail = true;
+    const { fn, calls } = fakeFetch(() => (fail ? failing('upstream') : okStream([['done', { text: 'labelers label things', links: [] }]])));
+    mount(fn);
+    widget.open({ via: 'keyboard' });
+    $<HTMLButtonElement>('button[data-chip="summarize this section"]').click();
+    await until(() => !widget.isBusy);
+    const [retry] = retryButtons();
+    expect(retry!.textContent).toBe('try again');
+    expect(retry!.closest<HTMLElement>('.poe-msg--note')!.dataset.code).toBe('upstream');
+    // a chip like "start a new chat": 44px on touch screens, and no motion of its own
+    expect(retry!.className).toBe('poe-chip poe-chip--action');
+    expect(retry!.type).toBe('button');
+    await until(() => widget.live.textContent !== '');
+    expect(widget.live.textContent).toBe('something went wrong on my side. try again in a moment? your question is back in the box. the try again button sends it again.');
+
+    fail = false;
+    retry!.focus();
+    retry!.click();
+    expect(retry!.isConnected).toBe(false); // it goes as the question does
+    expect(document.activeElement).toBe($('#poe-input')); // not dropped to <body>
+    expect($<HTMLInputElement>('#poe-input').value).toBe(''); // on its way, so not left in the box too
+    await until(() => !widget.isBusy);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.body).toEqual({ message: 'summarize this section', path: '/', selection: '3. Labelers a special tool called labelers here' });
+    expect(Array.from(document.querySelectorAll('.poe-msg--you .poe-msg__quote')).map((q) => q.textContent)).toEqual(['"3. Labelers"', '"3. Labelers"']);
+    expect(retryButtons()).toHaveLength(0); // answered: nothing to try again
+  });
+
+  it('only where sending it again can help: not for a limit, a switched-off chat, a question it could not read, or a chat that is over', async () => {
+    const tries: Array<[string, () => Response]> = [
+      ['rate_limited', () => json(429, 'rate_limited', { 'retry-after': '300' })],
+      ['not_configured', () => json(503, 'not_configured')],
+      ['bad_request', () => json(400, 'bad_request')],
+      ['conversation_over', () => failing('conversation_over')],
+      ['timeout', () => failing('timeout')],
+      ['network', () => Promise.reject(new TypeError('Failed to fetch')) as unknown as Response],
+    ];
+    for (const [code, respond] of tries) {
+      const { fn } = fakeFetch(respond);
+      mount(fn);
+      widget.open({ via: 'keyboard' });
+      await widget.send('hi');
+      expect($('.poe-msg--note').dataset.code, code).toBe(code);
+      expect(retryButtons(), code).toHaveLength(noteCopy(code as NoteCode).offerRetry ? 1 : 0);
+      unmountPoe();
+      window.sessionStorage.clear();
+    }
+  });
+
+  it('only under the newest note, and on the next page too, with the context the question went with', async () => {
+    window.sessionStorage.setItem(
+      'poe:transcript',
+      JSON.stringify([
+        { role: 'you', text: 'what is this?' },
+        { role: 'note', code: 'network' },
+        { role: 'you', text: 'what does this mean?', quote: 'labelers', selection: 'labelers' },
+        { role: 'note', code: 'interrupted' },
+      ]),
+    );
+    const { fn, calls } = fakeFetch(() => okStream([['done', { text: 'a labeler labels things', links: [] }]]));
+    mount(fn);
+    widget.open({ via: 'keyboard' });
+    const buttons = retryButtons();
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]!.closest<HTMLElement>('.poe-msg--note')!.dataset.code).toBe('interrupted');
+    expect($<HTMLInputElement>('#poe-input').value).toBe(''); // a new page's box is the reader's
+    buttons[0]!.click();
+    await until(() => !widget.isBusy);
+    expect(calls[0]!.body).toEqual({ message: 'what does this mean?', path: '/', selection: 'labelers' });
+    expect(stored().slice(-2)).toEqual([
+      { role: 'you', text: 'what does this mean?', quote: 'labelers', selection: 'labelers' },
+      { role: 'poe', text: 'a labeler labels things', links: [] },
+    ]);
+    expect(retryButtons()).toHaveLength(0);
+  });
+
+  it('a question that got no answer goes back in the box, and goes again with its highlight if it is sent as it is', async () => {
+    let fail = true;
+    const { fn, calls } = fakeFetch(() => (fail ? failing('timeout') : okStream([['done', { text: 'ok', links: [] }]])));
+    mount(fn);
+    widget.open({ via: 'keyboard' });
+    const input = $<HTMLInputElement>('#poe-input');
+    await widget.send('what does this mean?', { selection: 'labelers', quote: 'labelers' });
+    expect(input.value).toBe('what does this mean?');
+    fail = false;
+    widget.form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await until(() => !widget.isBusy);
+    expect(calls[1]!.body).toEqual({ message: 'what does this mean?', path: '/', selection: 'labelers' });
+    expect(input.value).toBe('');
+    expect(Array.from(document.querySelectorAll('.poe-msg--you .poe-msg__quote')).map((q) => q.textContent)).toEqual(['"labelers"', '"labelers"']);
+
+    // changed, it's a question of its own
+    fail = true;
+    await widget.send('what does this mean?', { selection: 'labelers', quote: 'labelers' });
+    input.value = 'what is a labeler?';
+    fail = false;
+    widget.form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await until(() => !widget.isBusy);
+    expect(calls[3]!.body).toEqual({ message: 'what is a labeler?', path: '/' });
+  });
+
+  it('never over something typed since, and not once part of an answer came', async () => {
+    let stream = controlledStream();
+    const { fn } = fakeFetch(() => stream.response);
+    mount(fn);
+    widget.open({ via: 'keyboard' });
+    const input = $<HTMLInputElement>('#poe-input');
+    input.value = 'first';
+    const first = widget.send(input.value, { fromInput: true });
+    await flush();
+    input.value = 'second thoughts';
+    stream.push(sse([['error', { code: 'upstream', message: 'x' }]]));
+    stream.end();
+    await first;
+    expect(input.value).toBe('second thoughts');
+    expect(retryButtons()).toHaveLength(1);
+
+    stream = controlledStream();
+    input.value = 'third';
+    const third = widget.send(input.value, { fromInput: true });
+    await flush();
+    stream.push(sse([['delta', { text: 'half an answer', block: 0 }]]));
+    stream.end();
+    await third;
+    expect(Array.from(document.querySelectorAll<HTMLElement>('.poe-msg--note')).map((n) => n.dataset.code)).toEqual(['upstream', 'cut_off']);
+    expect(input.value).toBe('');
+    expect(retryButtons()).toHaveLength(1); // the newest note's only
+    expect(retryButtons()[0]!.closest<HTMLElement>('.poe-msg--note')!.dataset.code).toBe('cut_off');
+  });
+
+  it('an empty answer counts as a failure: a note, the question back in the box, and try again', async () => {
+    const { fn } = fakeFetch(() => okStream([['done', { text: '', links: [] }]]));
+    mount(fn);
+    widget.open({ via: 'keyboard' });
+    await widget.send('anything?');
+    expect($('.poe-msg--note').dataset.code).toBe('empty');
+    expect($<HTMLInputElement>('#poe-input').value).toBe('anything?');
+    expect(retryButtons()).toHaveLength(1);
+    expect($('.poe-panel__potato').getAttribute('src')).toBe(faceUrl('error'));
+  });
 });
 
 describe('note copy', () => {
@@ -806,6 +1017,12 @@ describe('note copy', () => {
       expect(copy.linkHref).toBe(POE_BLUESKY_URL);
       expect(copy.text).toContain(copy.linkText!);
     }
+  });
+
+  it('offers "try again" only where sending the same question again can help', () => {
+    expect(NOTE_CODES.filter((code) => noteCopy(code).offerRetry).sort()).toEqual(['busy', 'cut_off', 'empty', 'interrupted', 'network', 'offline', 'timeout', 'upstream']);
+    // never next to "start a new chat"
+    expect(NOTE_CODES.filter((code) => noteCopy(code).offerRetry && noteCopy(code).offerNewChat)).toEqual([]);
   });
 
   it('has copy for every stored note code', () => {
@@ -1189,6 +1406,56 @@ describe("a page's explanation (say.ts explain)", () => {
     await widget.send('why the square root?');
     expect($('[data-code="fresh_start"]')).toBeNull();
     expect(bubbles()).toHaveLength(4);
+  });
+
+  it('but the next question takes it along, so "why?" has something to point at, until poe answers itself', async () => {
+    const { fn, calls } = fakeFetch(() => okStream([['done', { text: 'because square roots grow slowly', links: [] }]]));
+    mount(fn);
+    ask();
+    await widget.send('why the square root?');
+    expect(calls[0]!.body).toEqual({
+      message: 'why the square root?',
+      path: '/',
+      selection: "what's the diversity index? it's how much of the atmosphere isn't bluesky. i multiply two things: - the share outside `app.bsky.*` - the square root of the spread for now (◕‿◕)",
+    });
+    expect(bubbles()[2]!.querySelector('.poe-msg__quote')).toBeNull(); // the answer is right above it
+    await widget.send('and the share?');
+    expect(calls[1]!.body).toEqual({ message: 'and the share?', path: '/' });
+  });
+
+  it('holds through questions that got no answer, and a highlight brings its own context instead', async () => {
+    let fail = true;
+    const { fn, calls } = fakeFetch(() => (fail ? okStream([['error', { code: 'upstream', message: 'x' }]]) : okStream([['done', { text: 'ok', links: [] }]])));
+    mount(fn);
+    ask();
+    await widget.send('why?');
+    expect(calls[0]!.body!.selection).toMatch(/^what's the diversity index\? it's how much/);
+    await widget.send('what does this mean?', { selection: 'spread', quote: 'spread' });
+    expect(calls[1]!.body!.selection).toBe('spread');
+    fail = false;
+    retryButtons()[0]!.click(); // the highlight again, not the explainer
+    await until(() => !widget.isBusy);
+    expect(calls[2]!.body!.selection).toBe('spread');
+    await widget.send('why though?');
+    expect(calls[3]!.body!.selection).toBeUndefined(); // poe has answered since
+  });
+
+  it('a question that failed after it goes again with it, from "try again" or the box', async () => {
+    let fail = true;
+    const { fn, calls } = fakeFetch(() => (fail ? okStream([['error', { code: 'timeout', message: 'x' }]]) : okStream([['done', { text: 'ok', links: [] }]])));
+    mount(fn);
+    ask();
+    const input = $<HTMLInputElement>('#poe-input');
+    input.value = 'why?';
+    widget.form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await until(() => !widget.isBusy);
+    expect(input.value).toBe('why?');
+    fail = false;
+    widget.form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await until(() => !widget.isBusy);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.body).toEqual(calls[0]!.body);
+    expect(calls[1]!.body!.selection).toMatch(/^what's the diversity index\?/);
   });
 
   it('says no without a poe on the page', () => {

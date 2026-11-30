@@ -92,7 +92,15 @@ dispatch due    ──► droplet ──► bot  POST /dispatch/draft  ──►
 The wordmark in the header sits in a little sky with the weather in it: a sun whose
 rays turn faster when the network is busy, and a cloud or two as the diversity index
 climbs. Poe's chat panel sits in the corner of every page. Click it, press `/` anywhere,
-or highlight a word in a guide to ask about it.
+or highlight a word in a guide to ask about it. Its suggestions fit the page (the weather
+report and each of its pages, the dispatch and an issue of it, which it can summarize,
+the garden, a guide), and so does the "you're on" line over the chat
+([`src/poe/copy.ts`](website/src/poe/copy.ts)). A question that got no answer (the
+connection dropped, the answer was cut off or came back empty, the page changed) gets a
+"try again" button that sends it again with the same context, and when not a word of an
+answer arrived, the question goes back in the box. A question asked right after a tile's
+"what's this?" takes that explanation along as its selection, since Poe's answer there
+was written ahead of time and the bot never saw it.
 
 ### stream overlay
 
