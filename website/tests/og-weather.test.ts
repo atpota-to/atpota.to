@@ -371,6 +371,29 @@ describe('og weather: the cards', () => {
     for (const name of ['trend', 'today', 'forecast'] as const) expect(pngSize(await renderPng(drawCard(name, d, art)!)), name).toEqual({ width: 1200, height: 630 });
   });
 
+  it("keeps the trend chart's busiest-hour label inside the chart, clear of the title and the corner's number", async () => {
+    /** The element whose own text starts with `prefix`. */
+    const find = (node: unknown, prefix: string): { props: { style?: Record<string, unknown> } } | null => {
+      if (!node || typeof node !== 'object' || !('props' in node)) return null;
+      const el = node as { props: { style?: Record<string, unknown>; children?: unknown } };
+      const kids = Array.isArray(el.props.children) ? el.props.children : [el.props.children];
+      if (kids.some((k) => typeof k === 'string' && k.startsWith(prefix))) return el;
+      for (const k of kids) {
+        const hit = find(k, prefix);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    const art = await cardArt();
+    // 30 nov 2026: accounts peaked in the last hour, so the label sat right under "active in the last hour"
+    for (const d of [withAccounts(), data()]) {
+      const card = drawCard('trend', d, art);
+      const label = find(card, 'busiest hour');
+      expect(label).not.toBeNull();
+      expect(Number(label!.props.style!.top)).toBeGreaterThanOrEqual(0);
+    }
+  });
+
   it('gives the accounts chart a round top above the busiest hour', () => {
     expect(accountsTop(219_921)).toBe(250_000);
     expect(accountsTop(9_000)).toBe(10_000);
