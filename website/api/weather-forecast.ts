@@ -1,7 +1,7 @@
 // Vercel Function (Node.js runtime, Web handlers): the weather report's forecast for the
 // next 12 hours, with its likely ranges, chances of gusts and storms, the network's sunrise
 // and sunset, and how close it's been (see server/weather-forecast.ts).
-//   GET / HEAD  -> { madeAt, basis, now, hours, sun, skill? } or { madeAt, basis, learning: true }
+//   GET / HEAD  -> { madeAt, model, basis, now, hours, sun, skill?, accuracy? } or { madeAt, model, basis, learning: true }
 //   anything else -> 405
 // Local imports end in ".js": Vercel runs the compiled files as native ESM.
 
