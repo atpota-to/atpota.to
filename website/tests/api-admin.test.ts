@@ -149,6 +149,50 @@ describe('/api/admin', () => {
     expect(calls[1]!.url).toBe('https://droplet.example/admin/nap');
   });
 
+  it("reads what poe didn't say from the droplet, with only the filters the page offers", async () => {
+    const { fetchImpl, calls } = upstreams(() => Response.json({ rows: [], counts: {} }));
+    const h = handlers(ENV, ADMIN, fetchImpl);
+    expect((await h.GET(get('view=outcomes'))).status).toBe(200);
+    expect(calls[0]!.url).toBe('https://droplet.example/admin/outcomes?days=7&limit=150');
+    expect(calls[0]!.headers.get('x-atpotato-admin-did')).toBe(ADMIN);
+    expect((await h.GET(get('view=outcomes&days=30&kind=weather&gate=no_card'))).status).toBe(200);
+    expect(calls[1]!.url).toBe('https://droplet.example/admin/outcomes?days=30&kind=weather&gate=no_card&limit=150');
+    calls.length = 0;
+    for (const query of ['view=outcomes&kind=moon', 'view=outcomes&days=5', 'view=outcomes&days=-1', 'view=outcomes&gate=drop%20table']) {
+      expect((await h.GET(get(query))).status, query).toBe(400);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it('passes a label to the droplet as the admin, and refuses one the page never sends', async () => {
+    const { fetchImpl, calls } = upstreams((url, body) =>
+      (body as { refId?: number })?.refId === 404
+        ? new Response(JSON.stringify({ error: 'NotFound', detail: 'there is no gated row 404' }), { status: 404 })
+        : Response.json({ labels: [] }));
+    const h = handlers(ENV, ADMIN, fetchImpl);
+    expect((await h.POST(post({ target: 'label', kind: 'gated', refId: 4, verdict: 'good_call' }))).status).toBe(200);
+    expect(calls[0]!.url).toBe('https://droplet.example/admin/label');
+    expect(calls[0]!.body).toEqual({ kind: 'gated', refId: 4, verdict: 'good_call' });
+    await h.POST(post({ target: 'label', kind: 'weather', refId: 5, verdict: 'should_have_posted', note: 'a real storm' }));
+    expect(calls[1]!.body).toEqual({ kind: 'weather', refId: 5, verdict: 'should_have_posted', note: 'a real storm' });
+    await h.POST(post({ target: 'label', kind: 'refused', refId: 6, verdict: null }));
+    expect(calls[2]!.body).toEqual({ kind: 'refused', refId: 6, verdict: null });
+    const gone = await h.POST(post({ target: 'label', kind: 'gated', refId: 404, verdict: 'good_call' }));
+    expect(gone.status).toBe(404);
+    expect((await gone.json()).error.message).toBe('there is no gated row 404');
+    calls.length = 0;
+    for (const body of [
+      { target: 'label', kind: 'gated', refId: 4, verdict: 'good_skip' },
+      { target: 'label', kind: 'moon', refId: 4, verdict: 'good_call' },
+      { target: 'label', kind: 'gated', refId: 0, verdict: 'good_call' },
+      { target: 'label', kind: 'gated', refId: '4; drop', verdict: 'good_call' },
+      { target: 'label', kind: 'gated', refId: 4, verdict: 'good_call', note: 'x'.repeat(501) },
+    ]) {
+      expect((await h.POST(post(body))).status, JSON.stringify(body).slice(0, 80)).toBe(400);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
   it('reads one person, a history, and the digest preview', async () => {
     const { fetchImpl, calls } = upstreams(() => Response.json({}));
     const h = handlers(ENV, ADMIN, fetchImpl);
