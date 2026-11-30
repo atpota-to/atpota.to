@@ -144,7 +144,9 @@ export function buildWeatherPrompt(moment: WeatherMoment): string {
       "forecast, hosts). Look around, pick what's actually interesting today, and write it so it doesn't " +
       "open, list or end the way your recent posts did.",
     "",
-    `Write the post, or answer exactly "skip" if it isn't worth one. The card under it links ${WEATHER_PAGE}, ` +
+    "Write the post, or, if it isn't worth one, answer \"skip: \" and the reason's code, one of no_data, " +
+      "not_real, one_account, name, repeat or other (your weather-post skill says which is which), and nothing else. " +
+      `The card under the post links ${WEATHER_PAGE}, ` +
       `the whole report, and its picture shows ${CARD_SHOWS[moment.kind]}. If the post is about one part of the ` +
       `report, call ${CHOOSE_WEATHER_PAGE} first so the card links that page and shows its picture instead; if ` +
       `it's mostly about one app outside bluesky, choose "${APP_PAGE}" with that app (as the post names it, its ` +

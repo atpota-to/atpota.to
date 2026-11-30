@@ -834,5 +834,38 @@ test("forecast: the next 12 hours in the reader's zone, the network's sun, and h
   assert.deepEqual(r.hours[3], { hour: "tuesday, oct 27, 18:00", perSecond: 612.3, condition: "stormy", likelyRange: [413.3, 480.8], chanceOfGustsPercent: 8, chanceOfStormPercent: 55 });
   assert.deepEqual(r.sun[0], { networkSunset: "tuesday, oct 27, 23:30" });
   assert.deepEqual(r.skill, { hoursChecked: 71, typicalMissPercent: 3.1, usualAloneMissPercent: 3.7 });
+  assert.equal(r.trackRecord, undefined);
   assert.deepEqual(lib.forecastOf({ learning: true }, "UTC").ready, false);
+});
+
+test("forecast: how far off it's been further ahead and against simpler forecasts, and its track record from the ledger", () => {
+  const lead = (n, error) => ({ lead: n, hours: 70, error, usualError: 0.05, persistenceError: 0.02 * n, lastWeekError: 0.061, lastWeekHours: 70 });
+  const body = {
+    ...FORECAST,
+    skill: { ...lead(1, 0.031), leads: [lead(1, 0.031), lead(6, 0.048), lead(12, 0.05), { lead: 3, hours: "nope" }] },
+    accuracy: {
+      since: "2026-10-13T15:00:00.000Z",
+      model: "steady-1",
+      leads: [
+        { lead: 1, hours: 300, error: 0.034, inside: 0.79, storm: { brier: 0.031, happened: 0.04 }, gusts: { brier: 0.082, happened: 0.11 } },
+        { lead: 12, hours: 280, error: 0.071, inside: 0.62, storm: { brier: 0.05, happened: 0.04 }, gusts: { brier: 7, happened: 0.11 } },
+        { lead: 2, hours: 300, error: 0.04, inside: 1.5 },
+      ],
+    },
+  };
+  const r = lib.forecastOf(body, "UTC");
+  assert.deepEqual(r.skill, {
+    hoursChecked: 70, typicalMissPercent: 3.1, usualAloneMissPercent: 5, lastHourCarriedForwardMissPercent: 2, sameHourLastWeekMissPercent: 6.1,
+    furtherAhead: [
+      { hoursAhead: 6, hoursChecked: 70, typicalMissPercent: 4.8, usualAloneMissPercent: 5, lastHourCarriedForwardMissPercent: 12, sameHourLastWeekMissPercent: 6.1 },
+      { hoursAhead: 12, hoursChecked: 70, typicalMissPercent: 5, usualAloneMissPercent: 5, lastHourCarriedForwardMissPercent: 24, sameHourLastWeekMissPercent: 6.1 },
+    ],
+  });
+  assert.deepEqual(r.trackRecord, {
+    sinceUtc: "2026-10-13",
+    byHoursAhead: [
+      { hoursAhead: 1, forecastsScored: 300, typicalMissPercent: 3.4, insideLikelyRangePercent: 79, stormChanceBrier: 0.03, gustChanceBrier: 0.08 },
+      { hoursAhead: 12, forecastsScored: 280, typicalMissPercent: 7.1, insideLikelyRangePercent: 62, stormChanceBrier: 0.05 },
+    ],
+  });
 });

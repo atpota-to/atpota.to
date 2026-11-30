@@ -372,7 +372,38 @@ export async function postCooldownNotice(row, gate) {
   const seed = [...row.author_did].reduce((n, c) => n + c.charCodeAt(0), 0);
   const last = db.lastReplyTextTo(row.author_did);
   const options = COOLDOWN_NOTICES.filter((t) => t !== last);
-  const text = options[seed % options.length];
+  return postFixedNotice(row, options[seed % options.length], gate);
+}
+
+/**
+ * The one reply to an opt-out, so the person knows it worked and how to undo it.
+ * The phrase it names is what gates/inbound.js comeBackPhrase listens for.
+ */
+export const OPT_OUT_ACK =
+  "okay, i'll stay out of your mentions from now on. if you ever want me back, just say \"poe come back\". (◡‿◡)";
+/** The one reply to someone coming back after an opt-out. */
+export const WELCOME_BACK = "yay, welcome back! tag me whenever you want me. (◕‿◕)ノ";
+
+/**
+ * A fixed reply, not the agent's: a cooldown notice, an opt-out acknowledgment, a
+ * welcome back. Through the outbound gates like any reply, and never at a stage
+ * that doesn't post, while napping, or with the kill switch on.
+ */
+export async function postFixedNotice(row, text, gate, { notAfter = [], withinHours = 24 } = {}) {
+  if (!row) return { posted: false, reason: 'missing' };
+  if (isNapping() || db.getQueueRow(row.id)?.status === 'paused') return { posted: false, reason: 'nap' };
+  // Some fixed replies are once a day at most, whatever the person does to set
+  // them off: "stop", "come back", "stop" again is one reply, not three.
+  if (notAfter.length) {
+    const since = new Date(Date.now() - withinHours * 3600_000).toISOString();
+    const recent = db.db.prepare('SELECT text FROM replies WHERE author_did = ? AND posted_at >= ?').all(row.author_did, since);
+    if (recent.some((r) => notAfter.some((t) => r.text.startsWith(t.slice(0, 30))))) {
+      logger.info('fixed reply skipped: sent one like it recently', { queueId: row.id, kind: gate });
+      return { posted: false, reason: 'recently' };
+    }
+  }
+  const g = gates();
+  const last = db.lastReplyTextTo(row.author_did);
 
   const verdict = evaluateOutbound(text, {
     gates: g,
@@ -385,11 +416,11 @@ export async function postCooldownNotice(row, gate) {
     killSwitch: killSwitchEngaged,
   });
   if (!verdict.ok) {
-    logger.warn('cooldown notice refused by a gate', { queueId: row.id, gate: verdict.gate });
+    logger.warn('fixed reply refused by a gate', { queueId: row.id, kind: gate, gate: verdict.gate });
     return { posted: false, reason: verdict.gate };
   }
   if (config.stage < 4 || config.dryRun) {
-    logger.info('would send cooldown notice', { queueId: row.id, gate, text });
+    logger.info('would send a fixed reply', { queueId: row.id, kind: gate, text });
     return { posted: false, reason: 'stage' };
   }
 
@@ -401,10 +432,10 @@ export async function postCooldownNotice(row, gate) {
       queueId: row.id, authorDid: row.author_did, inReplyTo: row.uri,
       replyUri: res.uri, replyCid: res.cid, text: verdict.posts[0].text, postCount: 1,
     });
-    logger.info('sent cooldown notice', { queueId: row.id, gate, uri: res.uri });
+    logger.info('sent a fixed reply', { queueId: row.id, kind: gate, uri: res.uri });
     return { posted: true, uri: res.uri };
   } catch (err) {
-    logger.error('cooldown notice failed to post', { queueId: row.id, err });
+    logger.error('fixed reply failed to post', { queueId: row.id, kind: gate, err });
     return { posted: false, reason: 'post_error' };
   }
 }

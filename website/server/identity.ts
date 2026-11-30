@@ -31,6 +31,8 @@ export const POE_LXM = 'to.atpota.poe.chat';
 /**
  * The method a "forget me" token must be scoped to (the settings page). Its own method, so a
  * chat token, which the widget sends with every message, can never be used to wipe notes.
+ * The settings page also lists the visitor's notes and deletes them one at a time with it
+ * (server/notes.ts says why that reuses this method rather than adding one).
  */
 export const POE_FORGET_LXM = 'to.atpota.poe.forget';
 /**

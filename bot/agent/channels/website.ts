@@ -1,11 +1,14 @@
 import { defineChannel, POST, type Session } from "eve/channels";
 import type { MessageStreamEvent } from "eve/client";
 import { MAX_TRACKED_LINKS } from "../lib/bluesky";
+import { AdminError, ownNotes, removeOwnNote } from "../lib/memory-admin";
 import { forgetNotes } from "../lib/published-memory";
 import {
   WEBSITE_SECRET_HEADER,
   WebsiteChat,
   WebsiteForget,
+  WebsiteNotes,
+  WebsiteRemoveNote,
   buildWebsitePrompt,
   websiteAddress,
   websiteAuth,
@@ -23,6 +26,9 @@ const MAX_BODY_BYTES = 16 * 1024;
 const PENDING_LOOKBACK = 100;
 const PENDING_READ_MS = 2_000;
 const READ_ATTEMPTS = 4;
+// For the settings page's note routes: each Blob read and write. The hand-off
+// to the droplet has its own, shorter timeout, and the proxy waits 20 seconds.
+const NOTES_STORE_MS = 10_000;
 
 type ToolStatus = "running" | "completed" | "failed" | "rejected";
 type ErrorCode = "upstream" | "timeout" | "conversation_over";
@@ -353,6 +359,52 @@ export default defineChannel({
       } catch (err) {
         // The error name only: a Blob error can quote the key.
         console.error("forget failed", err instanceof Error ? err.name : "unknown");
+        return new Response(null, { status: 502 });
+      }
+    }),
+
+    // The settings page on atpota.to: every note Poe keeps about a DID the
+    // proxy verified, held-back ones included (WebsiteNotes), and deleting one
+    // of them (WebsiteRemoveNote). The proxy verifies the same forget-method
+    // token as for "forget me", so a chat token reaches neither. A delete goes
+    // through lib/memory-admin.ts like an admin's: the Blob copy Poe recalls,
+    // then the droplet's copy, its backup log and the public record, as after
+    // person__remove_memory. Not behind WEBSITE_CHAT_DISABLED, like forget.
+    POST("/website/notes", async (request) => {
+      if (!websiteSecretMatches(request.headers.get(WEBSITE_SECRET_HEADER))) {
+        return new Response(null, { status: 401 });
+      }
+      const parsed = WebsiteNotes.safeParse(await readBody(request));
+      if (!parsed.success) return new Response(null, { status: 400 });
+      try {
+        return Response.json({ notes: await ownNotes(parsed.data.did, AbortSignal.timeout(NOTES_STORE_MS)) }, {
+          headers: { "cache-control": "no-store" },
+        });
+      } catch (err) {
+        console.error("notes not read", err instanceof Error ? err.name : "unknown");
+        return new Response(null, { status: 502 });
+      }
+    }),
+
+    POST("/website/notes/remove", async (request) => {
+      if (!websiteSecretMatches(request.headers.get(WEBSITE_SECRET_HEADER))) {
+        return new Response(null, { status: 401 });
+      }
+      const parsed = WebsiteRemoveNote.safeParse(await readBody(request));
+      if (!parsed.success) return new Response(null, { status: 400 });
+      const { did, index } = parsed.data;
+      try {
+        return Response.json(await removeOwnNote(did, index, AbortSignal.timeout(NOTES_STORE_MS)), {
+          headers: { "cache-control": "no-store" },
+        });
+      } catch (err) {
+        // Already gone: removed in a chat meanwhile, or rewritten under a new index.
+        // The proxy looks for these exact words (NO_SUCH_NOTE in website/server/notes.ts),
+        // so a plain 404 from a route that isn't there is never taken for one.
+        if (err instanceof AdminError && err.status === 404) {
+          return Response.json({ error: "no such note" }, { status: 404, headers: { "cache-control": "no-store" } });
+        }
+        console.error("note not removed", err instanceof Error ? err.name : "unknown");
         return new Response(null, { status: 502 });
       }
     }),

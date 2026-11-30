@@ -1197,15 +1197,64 @@ export function forecastOf(body: unknown, tz: string) {
     const at = isRecord(s) ? iso(s.at) : null;
     return at && isRecord(s) && (s.kind === "wakes" || s.kind === "settles") ? [{ [s.kind === "wakes" ? "networkSunrise" : "networkSunset"]: hourAt(at, tz) }] : [];
   });
-  const skill = counts(body.skill, ["hours", "error", "usualError"] as const);
+  const skill = skillOf(body.skill);
+  const furtherAhead = isRecord(body.skill)
+    ? list(body.skill.leads).flatMap((l) => {
+        const s = skillOf(l);
+        const lead = isRecord(l) ? count(l.lead) : null;
+        return s && lead !== null && Number.isInteger(lead) && lead > 1 ? [{ hoursAhead: lead, ...s }] : [];
+      })
+    : [];
+  const trackRecord = isRecord(body.accuracy) ? trackRecordOf(body.accuracy.leads) : [];
+  const trackSince = isRecord(body.accuracy) ? iso(body.accuracy.since) : null;
   return {
     ready: true as const,
     timeZone: tz,
     hours,
     ...(sun.length ? { sun } : {}),
-    // how far off its next-hour forecasts have been, against just going by usual
-    ...(skill ? { skill: { hoursChecked: skill.hours, typicalMissPercent: round1(skill.error * 100), usualAloneMissPercent: round1(skill.usualError * 100) } } : {}),
+    // how far off its forecasts have been, forecasting the last three days again, against
+    // simpler forecasts on the same hours: the next hour, and further ahead
+    ...(skill ? { skill: { ...skill, ...(furtherAhead.length ? { furtherAhead } : {}) } } : {}),
+    // what it actually said, kept by the weather station once an hour and scored against what came
+    ...(trackRecord.length ? { trackRecord: { ...(trackSince ? { sinceUtc: trackSince.slice(0, 10) } : {}), byHoursAhead: trackRecord } } : {}),
   };
+}
+
+/** One lead of the forecast's `skill`: its typical miss, and each simpler forecast's on the same hours, in percent. */
+function skillOf(x: unknown) {
+  const s = counts(x, ["hours", "error", "usualError"] as const);
+  if (!s || !isRecord(x)) return null;
+  const persistence = count(x.persistenceError);
+  const lastWeek = count(x.lastWeekError);
+  return {
+    hoursChecked: s.hours,
+    typicalMissPercent: round1(s.error * 100),
+    usualAloneMissPercent: round1(s.usualError * 100),
+    ...(persistence !== null ? { lastHourCarriedForwardMissPercent: round1(persistence * 100) } : {}),
+    ...(lastWeek !== null ? { sameHourLastWeekMissPercent: round1(lastWeek * 100) } : {}),
+  };
+}
+
+/**
+ * The forecast's `accuracy`, by hours ahead: the typical miss of what it said, how often the
+ * hour landed in its likely range (about 80% when the range is right), and Brier scores for
+ * its chances of a storm and of gusts (0 is perfect).
+ */
+function trackRecordOf(leads: unknown) {
+  return list(leads).flatMap((l) => {
+    const c = counts(l, ["lead", "hours", "error", "inside"] as const);
+    if (!c || !isRecord(l) || !Number.isInteger(c.lead) || c.lead < 1 || c.inside > 1) return [];
+    const storm = count(isRecord(l.storm) ? l.storm.brier : null);
+    const gusts = count(isRecord(l.gusts) ? l.gusts.brier : null);
+    return [{
+      hoursAhead: c.lead,
+      forecastsScored: c.hours,
+      typicalMissPercent: round1(c.error * 100),
+      insideLikelyRangePercent: Math.round(c.inside * 100),
+      ...(storm !== null && storm <= 1 ? { stormChanceBrier: round2(storm) } : {}),
+      ...(gusts !== null && gusts <= 1 ? { gustChanceBrier: round2(gusts) } : {}),
+    }];
+  });
 }
 
 // ---------- the reports ----------

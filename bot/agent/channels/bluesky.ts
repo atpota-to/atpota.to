@@ -78,6 +78,27 @@ async function requestIsPending(session: Session, address: ApprovalAddress): Pro
   return found && !settled;
 }
 
+type Origin = { sessionId: string; turnId: string; postUri: string; threadRoot: string; attempt: number };
+
+/**
+ * The post this turn answers, or null when the turn cannot be tied to one.
+ * Approval changes auth.current to the admin, so the address is the one kept
+ * in durable channel state at turn.started, and it must match this exact turn.
+ */
+function verifiedOrigin(
+  turnId: string,
+  channel: { state: { origin: Origin | null }; continuation?: { token: string } | null },
+  ctx: { session: { id: string } },
+): Origin | null {
+  const origin = channel.state.origin;
+  if (!origin || origin.sessionId !== ctx.session.id ||
+      origin.turnId !== turnId || channel.continuation?.token !== origin.postUri) {
+    console.error("draft has no verified post address", ctx.session.id);
+    return null;
+  }
+  return origin;
+}
+
 export default defineChannel({
   // Two people replying in the same thread should get two answers, not one
   // merged one. eve defaults to "steer", which is right for a chat box and
@@ -174,12 +195,17 @@ export default defineChannel({
   ],
 
   events: {
-    // Clear per-turn accumulation here rather than at turn.completed, so a
-    // failed or cancelled turn cannot leak its draft or its links into the
-    // next one in the same thread.
+    // Clear the draft here rather than at turn.completed, so a failed or
+    // cancelled turn cannot leak its text into the next one.
+    //
+    // The links stay. A session is one incoming post (`from(event.postUri)`
+    // above), so every turn in it is about that post: the first attempt, a
+    // retry the droplet asked for after refusing a draft, a re-dispatch. A URL
+    // a tool returned on the first attempt is still a looked-up URL on the
+    // retry, and the droplet now treats the list as exact, so clearing it would
+    // refuse a correct link the retry merely repeated.
     "turn.started"(event, channel, ctx) {
       channel.state.draft = "";
-      channel.state.links = [];
       const caller = ctx.session.auth.current;
       const postUri = caller?.attributes?.postUri;
       const threadRoot = caller?.attributes?.threadRoot;
@@ -243,27 +269,42 @@ export default defineChannel({
       if (event.message) channel.state.draft = event.message;
     },
 
+    // An empty draft goes to the droplet too. It is Poe choosing to stay
+    // quiet (the prompt asks for nothing when a post holds no question), and
+    // the droplet settles it as `declined`. Sending nothing left the post
+    // `sent_to_agent`, so the droplet took the silence for a lost turn and ran
+    // it again 20 minutes later, which could turn a deliberate silence into a
+    // late reply.
     async "turn.completed"(event, channel, ctx) {
-      const text = channel.state.draft.trim();
-      const links = channel.state.links;
-      if (!text) return;
-
-      // Approval changes auth.current to the admin. The original turn address
-      // stays in durable channel state and must match this exact completion.
-      const origin = channel.state.origin;
-      if (!origin || origin.sessionId !== ctx.session.id ||
-          origin.turnId !== event.turnId || channel.continuation?.token !== origin.postUri) {
-        console.error("draft has no verified post address", ctx.session.id);
-        return;
-      }
+      const origin = verifiedOrigin(event.turnId, channel, ctx);
+      if (!origin) return;
 
       await postDraftToDroplet({
         key: `${origin.sessionId}:${origin.turnId}`,
         threadRoot: origin.threadRoot,
         postUri: origin.postUri,
         attempt: origin.attempt,
-        text,
-        links,
+        text: channel.state.draft.trim(),
+        links: channel.state.links,
+      });
+    },
+
+    // A turn that failed (the model call, a tool, the runtime) produced no
+    // answer. Say so, so the droplet can try again within minutes rather than
+    // waiting out its 20-minute reconcile window. Any half-written text is
+    // dropped: a failed turn's draft is not an answer.
+    async "turn.failed"(event, channel, ctx) {
+      const origin = verifiedOrigin(event.turnId, channel, ctx);
+      if (!origin) return;
+
+      await postDraftToDroplet({
+        key: `${origin.sessionId}:${origin.turnId}`,
+        threadRoot: origin.threadRoot,
+        postUri: origin.postUri,
+        attempt: origin.attempt,
+        text: "",
+        links: [],
+        failed: { code: String(event.code ?? "unknown").slice(0, 80) },
       });
     },
   },

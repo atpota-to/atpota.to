@@ -177,13 +177,52 @@ export function askGate(rows, nowMs, g) {
   return null;
 }
 
+/**
+ * Why Poe skipped a moment, as a code the droplet can count. Poe answers
+ * `skip: <code>` (bot/agent/skills/weather-post.md); a bare "skip" or a word that
+ * isn't one of these is kept as null, and its words stay in `detail` either way.
+ *
+ *   no_data      the station was out of reach or heard too little
+ *   not_real     nothing there on a closer look: the storm was over, the hour
+ *                wasn't unusual, the new app wrote a handful of test records
+ *   one_account  one or two accounts wrote all of it
+ *   name         an app name Poe won't repeat
+ *   repeat       real, but it would say what a recent post said
+ *   other        anything else
+ */
+export const SKIP_CODES = ['no_data', 'not_real', 'one_account', 'name', 'repeat', 'other'];
+
+/**
+ * Skips that mean the moment was a false alarm. One of these starts only the
+ * short `weatherFalseAlarmCooldownHours`, not the kind's own cooldown: a burst
+ * that turned out to be one account's import shouldn't keep a real storm an hour
+ * later from being asked about. The same subject is still never asked twice,
+ * and `weatherAsksPerDay` still bounds the bill.
+ */
+export const FALSE_ALARM_SKIPS = new Set(['no_data', 'not_real', 'one_account', 'name']);
+
+/** The code in a skip ("skip: one_account, it was a backfill"), or null. */
+export function skipCode(text) {
+  const m = /^skip\s*[:\-–—.]?\s*([a-z_]+)/i.exec(String(text ?? '').trim());
+  const code = m?.[1]?.toLowerCase();
+  return SKIP_CODES.includes(code) ? code : null;
+}
+
+/** How long an asked row keeps others of its kind from being asked, in hours. */
+function heldFor(row, kindHours, g) {
+  if (row.status === 'skipped' && FALSE_ALARM_SKIPS.has(row.skip_code)) {
+    return Math.min(kindHours, g.weatherFalseAlarmCooldownHours ?? 2);
+  }
+  return kindHours;
+}
+
 /** The first due moment Poe hasn't been asked about and whose kind isn't cooling down, or null. */
 export function pickMoment(due, rows, nowMs, g) {
   for (const m of due) {
     const asked = rows.filter((r) => r.kind === m.kind && ASKED.has(r.status));
     if (asked.some((r) => r.subject === m.subject)) continue;
     const hours = cooldownHours(m.kind, g);
-    if (hours > 0 && asked.some((r) => nowMs - Date.parse(r.created_at) < hours * HOUR)) continue;
+    if (hours > 0 && asked.some((r) => nowMs - Date.parse(r.created_at) < heldFor(r, hours, g) * HOUR)) continue;
     return m;
   }
   return null;

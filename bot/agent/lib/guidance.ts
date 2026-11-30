@@ -14,8 +14,9 @@ import { ARENAS, type Arena } from "./memory-access";
  *
  *   lesson  an admin's "remember:" post, published in Poe's repo
  *   style   a "style:" DM, private voice feedback
- *   rule    a DM for one arena ("dispatch: ..."), or one Poe saved in a DM
- *           with save_guidance when the operator asked it to remember
+ *   rule    a DM for one arena ("dispatch: ..."), or one Poe proposed in a DM
+ *           with save_guidance when the operator asked it to remember, kept
+ *           on the operator's yes
  *
  * The list is fetched from the droplet (POST /memory { guidance: "list" }),
  * kept for a minute per instance, and the last good copy is used when the
@@ -91,8 +92,9 @@ export function renderGuidance(arena: Arena, items: readonly GuidanceItem[]): st
     // Here the operator may ask what Poe has been told, or to change it.
     lines.push(
       ...(lines.length ? [""] : []),
-      "Every standing guidance item, by id, kind and the arenas it applies to. Add a rule with save_guidance",
-      "and drop one with remove_guidance when the operator asks; lessons are an admin's to retire on the admin page.",
+      "Every standing guidance item, by id, kind and the arenas it applies to. Propose a rule with save_guidance",
+      "(it is kept when the operator answers yes to the rule shown under your reply) and drop one with",
+      "remove_guidance when the operator asks; lessons are an admin's to retire on the admin page.",
       ...(items.length ? items.map((g) => `- #${g.id} ${g.kind} [${g.arenas.join(", ")}]: ${oneLine(g.text)}`) : ["- (none yet)"]),
     );
   }

@@ -1,6 +1,7 @@
 /**
  * The admin page (admin/index.html): how Poe is doing, everything it remembers, the standing
- * guidance it follows, and the few things the people who run it can change from here.
+ * guidance it follows, what it didn't say (with a tap to say whether it should have), and the
+ * few things the people who run it can change from here.
  *
  * Signing in is the header's, like the settings page. Every call to /api/admin carries an
  * atproto service-auth token from the reader's own PDS, addressed to atpota.to for
@@ -40,9 +41,20 @@ export interface GuidanceItem {
   id: number; kind: string; text: string; arenas: string[]; authorDid: string | null;
   addedAt: string; updatedAt: string; removedAt: string | null; published: boolean | null;
 }
-export interface Person { did: string; notes: number; heldBack: number; updatedAt: string; published: boolean; publishNote: string | null }
+export interface Person {
+  did: string; handle?: string | null; notes: number; heldBack: number; updatedAt: string; published: boolean; publishNote: string | null;
+}
 export interface Version { id: number; slot: string; scope: string; content: string; source: string; at: string }
 type Failed = { error: string };
+/** Someone on the droplet's denylist (mentions/src/admin.js adminDenylist). */
+export interface DeniedPerson {
+  did: string;
+  handle: string | null;
+  reason: string;
+  detail: string | null;
+  addedAt: string;
+}
+
 export interface Overview {
   me: { did: string; handle: string | null };
   admins: string[];
@@ -50,6 +62,23 @@ export interface Overview {
   guidance: { active: GuidanceItem[]; retired: GuidanceItem[] } | Failed;
   people: { people: Person[] } | Failed;
   memory: { slots: SlotView[] } | Failed;
+}
+
+/** One admin's verdict on something Poe didn't say. */
+export interface OutcomeLabel { by: string; verdict: string; note: string | null; labeledAt: string }
+/** Something Poe didn't say, as the droplet's /admin/outcomes lists it (mentions/src/admin.js). */
+export interface Outcome {
+  kind: string; id: number; at: string; gate: string | null; detail: string | null; draft: string | null; said: string | null;
+  labels: OutcomeLabel[];
+  // A mention, a draft or a fallback: who asked, what they said, and what happened next.
+  author?: { did: string | null; handle: string | null }; reason?: string | null; text?: string | null; next?: string | null;
+  url?: string | null; replyUrl?: string | null;
+  // A weather moment.
+  moment?: string; subject?: string; status?: string; page?: string | null; trigger?: Record<string, unknown> | null; tagAccounts?: string[];
+}
+export interface Outcomes {
+  days: number; kind: string | null; gate: string | null; total: number;
+  counts: Record<string, Record<string, number>>; verdicts: Record<string, string[]>; rows: Outcome[];
 }
 
 export type ApiResult<T = any> = { ok: true; body: T } | { ok: false; status: number; message: string };
@@ -135,6 +164,22 @@ const ARENA_LABELS: Record<string, string> = {
   bluesky: 'bluesky replies', website: 'website chat', weather: 'weather posts', dispatch: 'the dispatch', 'operator-dm': 'DMs',
 };
 
+export const OUTCOME_KINDS = ['gated', 'refused', 'declined', 'fallback', 'weather'] as const;
+const OUTCOME_KIND_LABELS: Record<string, string> = {
+  gated: 'mentions a gate dropped', refused: 'drafts the gates refused', declined: 'drafts poe declined',
+  fallback: 'fallback replies', weather: "weather it didn't post",
+};
+const OUTCOME_KIND_SHORT: Record<string, string> = {
+  gated: 'dropped', refused: 'refused', declined: 'declined', fallback: 'fallback sent', weather: 'weather',
+};
+export const VERDICT_LABELS: Record<string, string> = {
+  should_have_answered: 'should have answered', good_call: 'good call', should_have_posted: 'should have posted', good_skip: 'good skip',
+};
+const verdictsFor = (kind: string) => (kind === 'weather' ? ['should_have_posted', 'good_skip'] : ['should_have_answered', 'good_call']);
+const OUTCOME_DAYS: [string, string][] = [['1', 'the last day'], ['7', 'the last week'], ['30', 'the last 30 days'], ['90', 'the last 90 days']];
+/** How much of a post or draft shows before "show all". */
+export const OUTCOME_CLIP = 280;
+
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const day = (iso: string | null | undefined) => (iso ? new Date(iso).toISOString().slice(0, 16).replace('T', ' ') + ' utc' : '');
 const notesIn = (content: string) => content.split('\n').filter((l) => /^\d+: /.test(l)).length;
@@ -166,11 +211,24 @@ export async function init(opts: AdminOptions = {}): Promise<void> {
   const body = q<HTMLElement>('[data-admin-body]');
   const stateBody = q<HTMLElement>('[data-admin-state-body]');
   const pageStatus = q<HTMLElement>('[data-admin-status]');
-  const panels = Object.fromEntries(['memory', 'guidance', 'people', 'replies', 'digest']
-    .map((name) => [name, q<HTMLElement>(`[data-panel="${name}"]`)])) as Record<string, HTMLElement>;
+  const panels = Object.fromEntries([...root.querySelectorAll<HTMLElement>('[data-panel]')]
+    .map((panel) => [panel.dataset.panel!, panel])) as Record<string, HTMLElement>;
 
   let api: AdminApi | null = null;
   let overview: Overview | null = null;
+
+  // Panels that fetch their own data the first time their tab opens, rather than with the
+  // overview. A new one is a tab and a section in admin/index.html and a loader here.
+  const lazyPanels: Record<string, () => Promise<void>> = {
+    outcomes: () => loadOutcomes(),
+    denylist: () => loadDenylist(),
+  };
+  const lazyLoaded = new Set<string>();
+  function openLazy(name: string | undefined): void {
+    if (!name || !lazyPanels[name] || lazyLoaded.has(name) || !api) return;
+    lazyLoaded.add(name);
+    void lazyPanels[name]!();
+  }
 
   signin.addEventListener('click', () => win.dispatchEvent(new Event(SIGNIN_EVENT)));
 
@@ -203,6 +261,7 @@ export async function init(opts: AdminOptions = {}): Promise<void> {
     tab.addEventListener('click', () => {
       for (const other of root.querySelectorAll<HTMLButtonElement>('[data-tab]')) other.setAttribute('aria-pressed', String(other === tab));
       for (const [name, panel] of Object.entries(panels)) panel.hidden = name !== tab.dataset.tab;
+      openLazy(tab.dataset.tab);
     });
   }
 
@@ -489,7 +548,8 @@ export async function init(opts: AdminOptions = {}): Promise<void> {
       const open = el(doc, 'button', { type: 'button', class: 'btn btn--ghost btn--sm' }, 'open');
       const slot = el(doc, 'div', {});
       li.append(
-        el(doc, 'a', { class: 'admin-link', href: `https://bsky.app/profile/${person.did}`, rel: 'noreferrer' }, person.did),
+        el(doc, 'a', { class: 'admin-link', href: `https://bsky.app/profile/${person.did}`, rel: 'noreferrer', title: person.did },
+          person.handle ? `@${person.handle}` : person.did),
         el(doc, 'span', { class: 'admin-muted' }, ` · ${count(person.notes, 'note')}${person.heldBack ? `, ${person.heldBack} held back` : ''} · ${day(person.updatedAt)}${person.published ? '' : ' · not public yet'}`),
         open, slot,
       );
@@ -540,6 +600,238 @@ export async function init(opts: AdminOptions = {}): Promise<void> {
     });
   }
 
+  // ---------- what poe didn't say ----------
+  // The mentions a gate dropped, the drafts refused or declined, the fallback replies and the
+  // weather not posted, each with a tap for whether that was right. The verdicts become eval
+  // cases (npm run export-labels on the droplet), so a tap is the whole job here.
+  const outcomeFilter = { kind: '', gate: '', days: '7' };
+  let outcomeParts: { counts: HTMLElement; list: HTMLElement; more: HTMLElement; kind: HTMLSelectElement; gate: HTMLSelectElement } | null = null;
+  let outcomeRequest = 0;
+
+  function outcomeSkeleton(panel: HTMLElement) {
+    const kind = el(doc, 'select', { class: 'admin-input', name: 'kind' });
+    kind.append(el(doc, 'option', { value: '' }, 'everything'));
+    for (const k of OUTCOME_KINDS) kind.append(el(doc, 'option', { value: k }, OUTCOME_KIND_LABELS[k]!));
+    const gate = el(doc, 'select', { class: 'admin-input', name: 'gate' });
+    const days = el(doc, 'select', { class: 'admin-input', name: 'days' });
+    for (const [value, label] of OUTCOME_DAYS) days.append(el(doc, 'option', { value }, label));
+    days.value = outcomeFilter.days;
+    const field = (label: string, control: HTMLElement) => {
+      const wrap = el(doc, 'label', { class: 'admin-filter' });
+      wrap.append(el(doc, 'span', { class: 'admin-filter__label' }, label), control);
+      return wrap;
+    };
+    const filters = el(doc, 'form', { class: 'admin-filters', 'aria-label': "filter what poe didn't say" });
+    filters.append(field('what', kind), field('stopped by', gate), field('over', days));
+    filters.addEventListener('submit', (event) => event.preventDefault());
+    kind.addEventListener('change', () => {
+      outcomeFilter.kind = kind.value;
+      outcomeFilter.gate = '';
+      void loadOutcomes();
+    });
+    gate.addEventListener('change', () => {
+      outcomeFilter.gate = gate.value;
+      void loadOutcomes();
+    });
+    days.addEventListener('change', () => {
+      outcomeFilter.days = days.value;
+      void loadOutcomes();
+    });
+    const counts = el(doc, 'dl', { class: 'admin-facts admin-outcome-counts' });
+    const list = el(doc, 'ul', { class: 'admin-list' });
+    const more = el(doc, 'p', { class: 'admin-muted' });
+    panel.replaceChildren(
+      el(doc, 'p', { class: 'admin-muted' },
+        "everything poe didn't say: mentions a gate dropped, drafts the gates refused or poe declined, the fallback replies it sent instead, and weather it didn't post. tap whether that was right. the verdicts become eval cases (npm run export-labels on the droplet), and people's words get paraphrased before any of them reach the repo."),
+      filters, counts, list, more,
+    );
+    return { counts, list, more, kind, gate };
+  }
+
+  /** The gates in the counts, for the filter: one kind's, or every kind's. */
+  function gateOptions(select: HTMLSelectElement, counts: Outcomes['counts']): void {
+    const totals = new Map<string, number>();
+    for (const [k, gates] of Object.entries(counts)) {
+      if (outcomeFilter.kind && k !== outcomeFilter.kind) continue;
+      for (const [g, n] of Object.entries(gates)) totals.set(g, (totals.get(g) ?? 0) + n);
+    }
+    if (outcomeFilter.gate && !totals.has(outcomeFilter.gate)) totals.set(outcomeFilter.gate, 0);
+    select.replaceChildren(el(doc, 'option', { value: '' }, 'any gate'));
+    for (const [g, n] of [...totals].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) {
+      select.append(el(doc, 'option', { value: g }, `${g} (${n})`));
+    }
+    select.value = outcomeFilter.gate;
+  }
+
+  function renderCounts(target: HTMLElement, counts: Outcomes['counts'], days: number): void {
+    target.replaceChildren();
+    for (const k of OUTCOME_KINDS) {
+      const gates = Object.entries(counts[k] ?? {});
+      const total = gates.reduce((a, [, n]) => a + n, 0);
+      if (!total) continue;
+      target.append(el(doc, 'dt', {}, OUTCOME_KIND_LABELS[k]!), el(doc, 'dd', {}, `${total}: ${gates.map(([g, n]) => `${g} ${n}`).join(', ')}`));
+    }
+    if (!target.childElementCount) target.append(el(doc, 'dt', {}, 'nothing'), el(doc, 'dd', {}, `poe said everything it meant to in ${days === 1 ? 'the last day' : `the last ${days} days`}.`));
+  }
+
+  /** A post or draft, cut to OUTCOME_CLIP characters with a button for the rest. */
+  function clipped(label: string, text: string, cls: string): HTMLElement {
+    const wrap = el(doc, 'div', { class: `admin-clip ${cls}` });
+    const body = el(doc, 'p', { class: 'admin-clip__text' });
+    wrap.append(el(doc, 'span', { class: 'admin-clip__label' }, label), body);
+    const chars = [...text];
+    const short = chars.length > OUTCOME_CLIP ? `${chars.slice(0, OUTCOME_CLIP).join('').trimEnd()}…` : text;
+    body.textContent = short;
+    if (short !== text) {
+      const toggle = el(doc, 'button', { type: 'button', class: 'btn btn--ghost btn--sm', 'aria-expanded': 'false' }, 'show all');
+      toggle.addEventListener('click', () => {
+        const open = toggle.getAttribute('aria-expanded') !== 'true';
+        body.textContent = open ? text : short;
+        toggle.setAttribute('aria-expanded', String(open));
+        toggle.textContent = open ? 'show less' : 'show all';
+      });
+      wrap.append(toggle);
+    }
+    return wrap;
+  }
+
+  const brief = (trigger: Record<string, unknown> | null | undefined) => Object.entries(trigger ?? {})
+    .filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v))
+    .map(([k, v]) => `${k} ${v}`).join(', ');
+
+  function outcomeItem(row: Outcome, verdicts: readonly string[]): HTMLElement {
+    const li = el(doc, 'li', { class: 'tile admin-outcome', 'data-kind': row.kind, 'data-id': String(row.id) });
+    const weather = row.kind === 'weather';
+    const who = row.author?.handle ? `@${row.author.handle}` : row.author?.did ?? 'someone';
+    li.append(el(doc, 'p', { class: 'admin-guidance__meta' },
+      `${day(row.at)} · ${OUTCOME_KIND_SHORT[row.kind] ?? row.kind} · ${row.gate ?? 'no gate'} · ${weather ? `${row.moment} ${row.subject ?? ''}`.trim() : who}`));
+    if (weather) {
+      const moment = brief(row.trigger);
+      if (moment) li.append(el(doc, 'p', { class: 'admin-muted' }, `the moment: ${moment}`));
+      if (row.draft) li.append(clipped('poe drafted', row.draft, 'admin-outcome__draft'));
+      if (row.said) li.append(clipped('it would have posted', row.said, 'admin-outcome__draft'));
+      if (row.tagAccounts?.length) li.append(el(doc, 'p', { class: 'admin-muted' }, `could tag ${row.tagAccounts.map((h) => `@${h}`).join(', ')}`));
+    } else {
+      if (row.text) li.append(clipped(row.reason === 'reply' ? 'they replied' : 'they said', row.text, 'admin-outcome__asked'));
+      if (row.draft) li.append(clipped(row.kind === 'fallback' ? 'poe drafted (refused)' : 'poe drafted', row.draft, 'admin-outcome__draft'));
+      if (row.said) li.append(clipped('poe sent instead', row.said, 'admin-outcome__draft'));
+    }
+    if (row.detail) li.append(el(doc, 'p', { class: 'admin-muted' }, `why: ${row.detail}`));
+    if (row.kind === 'refused' && row.next) li.append(el(doc, 'p', { class: 'admin-muted' }, `after that: ${row.next}`));
+    const links = el(doc, 'div', { class: 'admin-row' });
+    if (row.url) links.append(el(doc, 'a', { class: 'admin-link', href: row.url, rel: 'noreferrer' }, 'their post'));
+    if (row.replyUrl) links.append(el(doc, 'a', { class: 'admin-link', href: row.replyUrl, rel: 'noreferrer' }, "poe's reply"));
+    if (links.childElementCount) li.append(links);
+
+    const taps = el(doc, 'div', { class: 'admin-row admin-verdicts', role: 'group', 'aria-label': 'was that right?' });
+    const others = el(doc, 'span', { class: 'admin-muted' });
+    const buttons = verdicts.map((verdict) => {
+      const button = el(doc, 'button', { type: 'button', class: 'btn btn--outline btn--sm admin-verdict', 'data-verdict': verdict, 'aria-pressed': 'false' },
+        VERDICT_LABELS[verdict] ?? verdict);
+      button.addEventListener('click', () => void labelOutcome(row, verdict, button, paint));
+      return button;
+    });
+    function paint(): void {
+      const me = overview?.me.did;
+      const mine = row.labels.find((l) => l.by === me)?.verdict ?? null;
+      for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.verdict === mine));
+      const theirs = row.labels.filter((l) => l.by !== me).map((l) => VERDICT_LABELS[l.verdict] ?? l.verdict);
+      others.textContent = theirs.length ? `${theirs.length === 1 ? 'another admin' : 'other admins'}: ${theirs.join(', ')}` : '';
+    }
+    taps.append(...buttons, others);
+    li.append(taps);
+    paint();
+    return li;
+  }
+
+  /** Tap a verdict, or tap yours again to take it off. */
+  async function labelOutcome(row: Outcome, verdict: string, button: HTMLButtonElement, paint: () => void): Promise<void> {
+    if (!api || isBusy(button)) return;
+    const off = button.getAttribute('aria-pressed') === 'true';
+    setBusy(button, true);
+    const result = await api.post({ target: 'label', kind: row.kind, refId: row.id, verdict: off ? null : verdict });
+    setBusy(button, false);
+    if (!result.ok) return say(result.message);
+    row.labels = ((result.body as { labels?: OutcomeLabel[] }).labels ?? []);
+    paint();
+    say(off ? 'label taken off.' : `marked ${VERDICT_LABELS[verdict] ?? verdict}.`);
+  }
+
+  async function loadOutcomes(): Promise<void> {
+    const panel = panels.outcomes;
+    if (!api || !panel) return;
+    outcomeParts ??= outcomeSkeleton(panel);
+    const parts = outcomeParts;
+    const mine = ++outcomeRequest;
+    parts.kind.value = outcomeFilter.kind;
+    parts.more.textContent = 'loading…';
+    const result = await api.get({
+      view: 'outcomes', days: outcomeFilter.days,
+      ...(outcomeFilter.kind ? { kind: outcomeFilter.kind } : {}), ...(outcomeFilter.gate ? { gate: outcomeFilter.gate } : {}),
+    });
+    if (mine !== outcomeRequest) return;   // a newer filter is on its way
+    parts.list.replaceChildren();
+    if (!result.ok) {
+      parts.counts.replaceChildren();
+      parts.more.textContent = `what poe didn't say didn't load (${result.message}).`;
+      return;
+    }
+    const out = result.body as Outcomes;
+    gateOptions(parts.gate, out.counts ?? {});
+    renderCounts(parts.counts, out.counts ?? {}, out.days);
+    for (const row of out.rows ?? []) parts.list.append(outcomeItem(row, out.verdicts?.[row.kind] ?? verdictsFor(row.kind)));
+    const shown = out.rows?.length ?? 0;
+    parts.more.textContent = !shown ? 'nothing here for these filters.'
+      : out.total > shown ? `the newest ${shown} of ${out.total}.` : '';
+  }
+
+  // ---------- people poe won't answer ----------
+  // The denylist: people who opted out, and anyone blocked by hand. Someone who opted
+  // out can come back by saying "poe come back" to it; this is for everyone else.
+  function renderDenylist(people: DeniedPerson[]): void {
+    const panel = panels.denylist;
+    if (!panel) return;
+    panel.replaceChildren(el(doc, 'p', { class: 'admin-muted' }, people.length
+      ? `poe won't answer ${count(people.length, 'person').replace(/persons$/, 'people')}. someone who opted out can say "poe come back" to undo it themselves.`
+      : 'poe answers everyone right now.'));
+    const list = el(doc, 'ul', { class: 'admin-list' });
+    for (const person of people) {
+      const li = el(doc, 'li', { class: 'tile admin-person' });
+      const lift = el(doc, 'button', { type: 'button', class: 'btn btn--ghost btn--sm' }, 'answer them again');
+      const who = person.handle ? `@${person.handle}` : person.did;
+      const why = `${person.reason === 'opt_out' ? 'opted out' : 'blocked'}${person.detail ? ` (${person.detail})` : ''}`;
+      li.append(
+        el(doc, 'a', { class: 'admin-link', href: `https://bsky.app/profile/${person.did}`, rel: 'noreferrer', title: person.did }, who),
+        el(doc, 'span', { class: 'admin-muted' }, ` · ${why} · ${day(person.addedAt)}`),
+        lift,
+      );
+      lift.addEventListener('click', async () => {
+        if (!api || isBusy(lift)) return;
+        if (!ask(`let poe answer ${who} again? only do this if they want it.`)) return;
+        setBusy(lift, true);
+        const result = await api.post({ target: 'undeny', did: person.did });
+        setBusy(lift, false);
+        if (!result.ok) return say(result.message);
+        renderDenylist((result.body as { people?: DeniedPerson[] }).people ?? []);
+        say(`poe will answer ${who} again.`);
+      });
+      list.append(li);
+    }
+    panel.append(list);
+  }
+
+  async function loadDenylist(): Promise<void> {
+    const panel = panels.denylist;
+    if (!api || !panel) return;
+    panel.replaceChildren(el(doc, 'p', { class: 'admin-muted' }, 'loading…'));
+    const result = await api.get({ view: 'denylist' });
+    if (!result.ok) {
+      panel.replaceChildren(el(doc, 'p', { class: 'admin-muted' }, `the list didn't load (${result.message}).`));
+      return;
+    }
+    renderDenylist((result.body as { people?: DeniedPerson[] }).people ?? []);
+  }
+
   async function load(): Promise<void> {
     if (!api) return;
     const result = await api.get({ view: 'overview' });
@@ -564,6 +856,7 @@ export async function init(opts: AdminOptions = {}): Promise<void> {
     if ((event as CustomEvent<SessionEventDetail>).detail?.did) return;
     api = null;
     overview = null;
+    lazyLoaded.clear();
     setState('signed-out', ADMIN_COPY.signedOut);
   });
 

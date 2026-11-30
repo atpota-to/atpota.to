@@ -31,7 +31,8 @@ import { receiveWeatherDraft, handleWeatherDraft } from './weather-posts.js';
 import { handlePostProposal } from './operator-posts.js';
 import { handleDraftCall, receiveDraftDone, previewFor, sendOutbox } from './dispatch-drafts.js';
 import { handleAdmin } from './admin.js';
-import { GuidanceError, addGuidance, getGuidance, guidanceForAgent, retireGuidance } from './guidance.js';
+import { GuidanceError, getGuidance, guidanceForAgent, retireGuidance } from './guidance.js';
+import { proposeGuidance } from './guidance-proposals.js';
 import { logMemoryVersion, validateLog } from './memory-log.js';
 
 // A whole issue of the dispatch, as markdown, is the biggest thing sent here.
@@ -84,6 +85,15 @@ export function validateCallback(body) {
     return { ok: false, detail: 'attempt must be a positive integer' };
   }
   if (typeof text !== 'string') return { ok: false, detail: 'text must be a string' };
+  // `failed` says the agent's turn failed and produced no answer. Its code is
+  // only logged and kept with the rejections, so it is clipped, never trusted.
+  let failed = null;
+  if (body.failed != null) {
+    if (typeof body.failed !== 'object' || Array.isArray(body.failed)) {
+      return { ok: false, detail: 'failed, if present, must be an object' };
+    }
+    failed = { code: String(body.failed.code ?? 'unknown').slice(0, 80) };
+  }
   // `links` is an optional extension: when the agent sends the URLs its tools
   // returned this turn, the outbound link gate can enforce the brief's exact
   // rule instead of falling back to a host allowlist.
@@ -94,7 +104,7 @@ export function validateCallback(body) {
     }
     allowedLinks = new Set(links.map((l) => l.trim()).filter(Boolean));
   }
-  return { ok: true, value: { key: key.trim(), threadRoot, postUri, attempt, text, allowedLinks } };
+  return { ok: true, value: { key: key.trim(), threadRoot, postUri, attempt, text, allowedLinks, failed } };
 }
 
 function validateBudgetSession(body) {
@@ -287,7 +297,8 @@ async function handleMemory(req, res) {
  * { guidance: "list" } answers every active item for the agent to sort by
  * arena. { guidance: "add" | "remove" } comes from Poe in a DM it is answering
  * right now (dmId and operatorDid, checked like the draft desk's), when the
- * operator asked it to remember or drop a rule. Poe can't take down a lesson:
+ * operator asked it to remember or drop a rule. An add is only a proposal until
+ * the operator says yes (guidance-proposals.js). Poe can't take down a lesson:
  * those are an admin's, and public.
  */
 function handleGuidance(body, res) {
@@ -299,10 +310,11 @@ function handleGuidance(body, res) {
   }
   try {
     if (body.guidance === 'add') {
-      const { id, added } = addGuidance({
-        kind: 'rule', text: body.text, arenas: body.arenas, authorDid: dm.operator_did, sourceUri: `dm:${dm.message_id}`,
-      });
-      return send(res, 200, { id, added, item: getGuidance(id) });
+      // Proposed, not saved: the operator sees the rule under Poe's reply and it
+      // is kept on their yes (guidance-proposals.js).
+      return send(res, 200, proposeGuidance({
+        dmId: dm.message_id, operatorDid: dm.operator_did, text: body.text, arenas: body.arenas,
+      }));
     }
     if (body.guidance === 'remove') {
       const item = getGuidance(Number(body.id));
@@ -553,7 +565,7 @@ export function startCallbackServer({ stats }) {
       return send(res, 400, { error: 'BadRequest', detail: v.detail });
     }
 
-    const { key, threadRoot, postUri, attempt, text, allowedLinks } = v.value;
+    const { key, threadRoot, postUri, attempt, text, allowedLinks, failed } = v.value;
 
     // Already handled? Answer 200 so the agent stops retrying, and do nothing.
     const existing = db.findByDraftKey(key);
@@ -574,10 +586,49 @@ export function startCallbackServer({ stats }) {
       return send(res, 200, { ok: true, dropped: 'no matching queued turn' });
     }
 
+    // The turn failed. Nothing to post, and nothing to claim: a retry is a new
+    // turn with a new key. Make the row due at the next reconcile sweep (every
+    // couple of minutes) instead of after the 20-minute stuck window, so it goes
+    // through the same checks as any re-dispatch (nap, staleness, approvals).
+    // The last allowed attempt fails here, with the reason, rather than sitting
+    // for 20 minutes to become an unexplained `no_draft`.
+    if (failed) {
+      stats.turnsFailed++;
+      db.recordRejection(row.id, 'agent', 'turn_failed', failed.code, null);
+      if ((row.attempts ?? 0) >= config.reconcileMaxRetries) {
+        db.setStatus(row.id, 'failed', {
+          gate: 'turn_failed',
+          gate_detail: `the agent's turn failed (${failed.code}) on attempt ${row.attempts}`,
+          settled_at: db.nowIso(),
+        });
+        logger.error('agent turn failed; no attempts left', { queueId: row.id, code: failed.code, attempts: row.attempts });
+      } else {
+        db.makeDueForRetry(row.id, config.reconcileStuckMin);
+        logger.warn('agent turn failed; retrying at the next sweep', { queueId: row.id, code: failed.code, attempts: row.attempts });
+      }
+      return send(res, 200, { ok: true, failed: true });
+    }
+
     if (!db.claimDraftKey(row.id, key)) {
       stats.callbackDuplicates++;
       logger.info('callback lost the key race; ignoring', { key, queueId: row.id });
       return send(res, 200, { ok: true, duplicate: true });
+    }
+
+    // An empty draft is Poe choosing to stay quiet: the prompt asks for nothing
+    // when a post holds no question. Settle it as `declined`, like a non_answer,
+    // so a correct silence is counted apart from bad drafts and is never
+    // mistaken for a lost turn and re-run.
+    if (!text.trim()) {
+      stats.silences++;
+      db.setStatus(row.id, 'declined', {
+        draft_text: '', gate: 'silence', gate_detail: 'the agent chose not to reply',
+        drafted_at: db.nowIso(), settled_at: db.nowIso(),
+      });
+      logger.info('agent chose not to reply', {
+        queueId: row.id, key, postUri, author: row.author_handle ?? row.author_did,
+      });
+      return send(res, 200, { ok: true, declined: true });
     }
 
     db.setStatus(row.id, 'drafted', {

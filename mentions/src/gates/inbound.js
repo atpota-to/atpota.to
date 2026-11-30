@@ -29,6 +29,23 @@ const STOP_PHRASES = [
 // ships. It is flagged separately so the caller can act on it.
 const FORGET_PHRASE = 'forget me';
 
+// How someone who opted out undoes it. The acknowledgment to an opt-out tells
+// them to say "poe come back"; the others are what people say instead.
+const COME_BACK = /^(?:poe[,!]?\s+)?(?:please\s+)?(?:come back|opt (?:back )?in|opt-in|you can (?:reply|answer|talk to me) again|(?:start|keep) (?:replying|answering)(?: again)?|unblock me|i'?m back)(?:\s+(?:now|please))?(?:,?\s*poe)?[\s.!~]*[\p{S}\p{P}\s]*$/iu;
+const COME_BACK_MAX_CHARS = 60;
+
+/**
+ * Whether a post asks the potato to come back after an opt-out: one of the
+ * phrases above, as essentially the whole message, the handles taken out.
+ */
+export function comeBackPhrase(text, handle) {
+  const t = stripBotHandle(text ?? '', handle)
+    .replace(/(^|\s)@[a-z0-9.-]+/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return t.length > 0 && t.length <= COME_BACK_MAX_CHARS && COME_BACK.test(t);
+}
+
 // Tokens that make a post a recognisable request even without a question mark.
 const REQUEST_WORDS = [
   'how', 'what', 'why', 'when', 'where', 'who', 'which', 'whats', "what's", 'whos', 'hows',
@@ -284,7 +301,14 @@ export function evaluateInbound(match, deps) {
     });
   }
 
-  // 3. Denylist. Permanent, no appeal flow in v1.
+  // 2b. Coming back. Someone who opted out can undo it in their own words, from
+  //     their own signed post. Only an opt-out: an admin's manual block stays.
+  if (!admin && typeof deps.isOptedOut === 'function' && deps.isOptedOut(match.authorDid) &&
+      comeBackPhrase(match.text, deps.botHandle)) {
+    return fail('opt_in', 'asked poe to come back', { optIn: true });
+  }
+
+  // 3. Denylist. Lifted by 2b for an opt-out, or by an admin on the admin page.
   if (!admin && deps.isDenied(match.authorDid)) return fail('denylist', 'author on denylist');
 
   // 4. Bot-loop backoff already in force.

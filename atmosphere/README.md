@@ -428,7 +428,11 @@ writes (RLS). The later SQL is in [`sql/`](sql/): the almanac, the accounts tabl
 ([`atmosphere_accounts.sql`](sql/atmosphere_accounts.sql)), what's kept for how long
 ([`atmosphere_retention.sql`](sql/atmosphere_retention.sql)) and the steady counts that
 keep one app's bulk import out of the weather
-([`atmosphere_steady.sql`](sql/atmosphere_steady.sql)), all applied.
+([`atmosphere_steady.sql`](sql/atmosphere_steady.sql)), all applied. Two written on
+2026-11-30 go on before the code that uses them merges:
+[`atmosphere_normal_steady.sql`](sql/atmosphere_normal_steady.sql) (the almanac's last hour
+against usual by steady counts, below) and [`atmosphere_forecast.sql`](sql/atmosphere_forecast.sql)
+(the forecast's ledger, below).
 [`sql/atmosphere_accounts_cleanup.sql`](sql/atmosphere_accounts_cleanup.sql) drops a
 first try at the accounts tables that was never used. It has **not** been run yet:
 the Supabase connector holds DROPs for confirmation. For any range:
@@ -438,6 +442,62 @@ the Supabase connector holds DROPs for confirmation. For any range:
 select 100.0 * sum(elsewhere) / nullif(sum(creates), 0) as index,
        sum(posts)::numeric / sum(seconds_covered)      as posts_per_second
 from atmosphere_minute where minute >= now() - interval '24 hours';
+```
+
+## Steady counts
+
+One app can write millions of records in a minute (podping.at wrote 3.6 million at 00:59
+UTC on 2026-10-17, against about 27,000 in a usual minute). That's in the counts, but it
+isn't weather. So wherever the report says how busy the sky is against usual, it goes by
+**steady** counts: no minute counts for more than 3 times its hour's median minute, by new
+records a second. Live, an ordinary minute runs at most about 1.2 times its hour's median
+(1.18 from 2026-10-20 to 21), so steady equals creates on an ordinary hour.
+
+- `atmosphere_hour` and `atmosphere_day` have `steady` ([`atmosphere_steady.sql`](sql/atmosphere_steady.sql)):
+  the busiest and quietest hours and days, the usual week, and the forecast
+  (`/api/weather-forecast`) go by it.
+- `atmosphere_normal()`, the almanac's last 60 minutes against the same 60 minutes on the
+  days and weeks before, gives each window a `steady` too
+  ([`atmosphere_normal_steady.sql`](sql/atmosphere_normal_steady.sql)). The last 60 minutes
+  straddle two clock hours, so the cap there is 3 times the window's own median minute: a
+  window is an hour's worth of minutes, and a burst shorter than half of it can't move its
+  median. The website then compares by `steady` (and says so with `raw`, every record), so
+  the page, Poe and the droplet's `unusual` weather post all go by it without changes of
+  their own. Until it's applied, the comparison goes by every record, as before.
+
+## The forecast's ledger
+
+The weather report forecasts new records a second (steady) for each of the next 12 hours,
+with a likely range and the chances of gusts and a storm (`website/server/weather-forecast.ts`).
+On each request it checks itself by forecasting the last three days again, 1, 3, 6 and 12
+hours ahead, against usual alone, the last hour carried forward and the same hour a week
+before. That never kept what it actually said, so [`src/forecast-ledger.js`](src/forecast-ledger.js)
+does: once an hour, `FORECAST_LEDGER_MINUTE` (20) minutes past, the station reads
+`https://atpota.to/api/weather-forecast` and writes it to `atmosphere_forecast`
+([`sql/atmosphere_forecast.sql`](sql/atmosphere_forecast.sql)), one row per hour forecast:
+the hour it was made in, the target hour, the lead (hours between them), `p10`, `p50` and
+`p90` (the likely range and the middle), the `gusts` and `storm` chances, and the model's
+version string. It reads the public forecast rather than running the model itself, so the
+model lives in one place.
+
+- It only takes a forecast made this hour from this hour (the forecast starts from the hour
+  going on once it's heard 10 minutes of it, and the CDN can hand out a copy from earlier),
+  so a lead is always hours after the hour it was made in. Until then it asks again every 5
+  minutes.
+- Rows are keyed by (made hour, target) and written with ignore-duplicates: the first
+  forecast of an hour stands, and a restart can't rewrite it.
+- A failed read or write waits for the next tick. An hour it never gets is left out. A
+  forecast still learning writes nothing.
+
+`atmosphere_forecast_skill(since, model_version)` scores the ledger against what the station
+heard, by lead: `error`, the median miss as a fraction of what came; `inside`, the share of
+hours that landed in the likely range (about 0.8 when the range is as wide as it should be);
+and for the storm and gust chances a Brier score and how often each happened. The forecast
+reports it as `accuracy`, for its own model version over the last 14 days, once a lead has 12
+hours scored; Poe's `read_weather` passes it on as the forecast's `trackRecord`.
+
+```sql
+select jsonb_pretty(atmosphere_forecast_skill(now() - interval '30 days', 'steady-1'));
 ```
 
 ## What's kept, and for how long
@@ -461,6 +521,7 @@ detail of old data never makes the report less accurate.
 | `atmosphere_host_move_day`: which host each mover left for which, each day | forever | tiny |
 | `atmosphere_host_kind`: which independent hosts are Tangled's knots, asked weekly | forever | tiny |
 | `atmosphere_host_active_day`: each independent host's active accounts, a sketch a day | forever | ~150 MB a year |
+| `atmosphere_forecast`: what the forecast said, the first of each hour, a row per hour forecast | forever | ~15 MB a year |
 
 The per-app minute rows were the long tail, about 23k rows (5 MB) a day.
 pg_cron re-sums each hour of them into `atmosphere_hour_app` every 10 minutes
@@ -656,6 +717,9 @@ station answers (a laptop) it just reads. To stop it, Ctrl-C; never `kill -STOP`
 | `RELAY_URL` | whose list of PDS hosts to count (`https://relay1.us-east.bsky.network`) |
 | `STATE_FILE`, `LOG_LEVEL` | `state.json`, `info` |
 | `HOST_DIRECTORY_FILE` | where accounts live, by a hash of their DID (`host-directory.json` beside the state file) |
+| `FORECAST_LEDGER` | `on` (the default, with Supabase) or `off`: the forecast's ledger |
+| `FORECAST_URL` | the forecast it records (`https://atpota.to/api/weather-forecast`) |
+| `FORECAST_LEDGER_MINUTE` | how many minutes past each hour it starts asking (20; 0 to 59) |
 
 ## Running it
 
@@ -738,9 +802,10 @@ src/host-activity.js  who's active on each independent host, a sketch a day, int
 src/backfill-host-activity.js  the same, for days before the station counted, from the archive
 src/backfill-hosts.js  the hosts' days before the station kept them, estimated from that log
 src/repair.js      fills in the minutes the station missed, from Jetstream's lookback, once it's healthy
+src/forecast-ledger.js  what the weather report's forecast said, once an hour, into atmosphere_forecast
 src/server.js      /v1/now and /healthz
 src/state.js       last minute written; where to resume after a restart
 src/index.js       wiring, timers, stats line
 supabase/          the migration as applied
-sql/               the later ones (almanac, accounts)
+sql/               the later ones (almanac, accounts, steady counts, the forecast's ledger)
 ```

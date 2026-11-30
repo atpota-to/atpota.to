@@ -12,15 +12,16 @@ import { sharedAuth } from '../blog/auth';
 import { burst } from '../scripts/burst';
 import { isTouchFirst } from '../scripts/typing-focus';
 import { MASCOT_ARM_URL, MASCOT_URLS, MASCOT_WAVE_URL } from '../scripts/mascot';
-import { askPoe, buildRequest, resetConversation, type PoeError } from './client';
-import { CHIPS_DEFAULT, CHIPS_GUIDE, COPY, DIGGING_LINES, contextLabel, noteCopy } from './copy';
+import { topicOf } from '../scripts/weather-topics';
+import { askPoe, buildRequest, collapseWhitespace, resetConversation, type PoeError } from './client';
+import { COPY, DIGGING_LINES, chipsFor, contextLabel, noteCopy, type Place } from './copy';
 import { icon } from './icons';
 import { PoeIdentity, readWho, saveWho, type Who } from './identity';
 import { BLINK_GAP_MS, BLINK_MS, CHEER_MS, GLANCE_MS, WAKE_MS, WAVE_MS, idleGap, nextBeat, shouldNap, startIdle, type IdleBeat } from './idle';
 import { ERROR_MS, FOUND_MS, cornerMood, faceUrl, perchedMood, type Mood, type MoodState } from './moods';
 import { renderAnswer, splitTrailingFace } from './render';
 import { SAY_MS, setExplainer, setSpeaker, type PoeExplanation, type PoeLine, type PoeSpeech } from './say';
-import { ASKABLE_SELECTOR, currentSection, getAskableSelection, pillPosition, type Rect } from './selection';
+import { ASKABLE_SELECTOR, currentSection, explainerSelection, getAskableSelection, pillPosition, type Rect } from './selection';
 import { isSlashShortcut, isTypingTarget, otherModalOpen } from './shortcuts';
 import {
   loadTranscript,
@@ -65,6 +66,9 @@ export interface PoeWidgetOptions {
 }
 
 type OpenVia = 'pointer' | 'keyboard' | 'event' | 'pill';
+
+/** Something you asked, as the transcript keeps it. */
+type Asked = Extract<TranscriptEntry, { role: 'you' }>;
 
 interface Rendered {
   entry: TranscriptEntry;
@@ -113,6 +117,22 @@ function toRect(r: DOMRect | { top: number; left: number; bottom: number; right:
   return { top: r.top, left: r.left, bottom: r.bottom, right: r.right, width: r.width, height: r.height };
 }
 
+/**
+ * Where the reader is, for the line over the chat and the suggestions (copy.ts): the page,
+ * the weather report's page (<html data-weather-topic>), and a guide's or an issue's title.
+ * The blog's pages are written on the server, so an issue is on the page when Poe mounts.
+ */
+function readPlace(doc: Document, page: string, path: string): Place {
+  const text = (selector: string) => collapseWhitespace(doc.querySelector(selector)?.textContent ?? '') || null;
+  if (page === 'guide') return { page, path, title: text('.guide__title, main h1') };
+  if (page === 'weather') return { page, path, topic: topicOf(doc) };
+  if (page === 'blog') {
+    const issue = doc.querySelector('article.post') !== null;
+    return { page, path, issue, title: issue ? text('.post__title') : null };
+  }
+  return { page, path };
+}
+
 export class PoeWidget {
   readonly doc: Document;
   readonly win: Window & typeof globalThis;
@@ -120,6 +140,7 @@ export class PoeWidget {
   private readonly nudgeDelay: number;
   private readonly nudgeMinVisible: number;
   private readonly page: string;
+  private readonly place: Place;
 
   // elements
   readonly root: HTMLDivElement;
@@ -176,6 +197,8 @@ export class PoeWidget {
   private resetting: Promise<boolean> | null = null;
   /** A back/forward cache restore arrived mid-turn: re-read storage once the turn ends. */
   private pendingResync = false;
+  /** A question put back in the box after it got no answer (putBack), until it's sent or changed. */
+  private restored: Asked | null = null;
   private pillText: string | null = null;
   private pillPressed = false;
   private pointerDown = false;
@@ -208,6 +231,7 @@ export class PoeWidget {
     this.nudgeMinVisible = options.nudgeMinVisibleMs ?? NUDGE_MIN_VISIBLE_MS;
     this.visibleSince = this.doc.visibilityState === 'hidden' ? null : Date.now();
     this.page = this.doc.body.dataset.page ?? '';
+    this.place = readPlace(this.doc, this.page, this.win.location?.pathname ?? '/');
     this.ownsIdentity = options.identity === undefined;
     this.identity = options.identity === undefined ? new PoeIdentity(sharedAuth(this.win), { win: this.win, store: sessionStore() }) : options.identity;
     const d = this.doc;
@@ -277,8 +301,7 @@ export class PoeWidget {
     this.closeBtn.appendChild(icon(d, 'close'));
     this.head.append(titles, this.closeBtn);
 
-    const guideTitle = this.page === 'guide' ? (d.querySelector('.guide__title, main h1')?.textContent ?? null) : null;
-    const ctx = contextLabel(this.page, guideTitle);
+    const ctx = contextLabel(this.place);
     const context = el(d, 'p', { class: 'poe-context' });
     if (ctx.icon) context.appendChild(icon(d, ctx.icon));
     context.appendChild(el(d, 'span', {}, `${ctx.prefix}${ctx.text}`));
@@ -383,7 +406,10 @@ export class PoeWidget {
       e.preventDefault();
       const value = this.input.value;
       if (this.busy || !value.trim()) return;
-      void this.send(value, { fromInput: true });
+      // A question put back after a failure goes again with its quote and selection, if it's unchanged.
+      const back = this.restored?.text === value.trim() ? this.restored : null;
+      this.restored = null;
+      void this.send(value, back ? { fromInput: true, quote: back.quote, selection: back.selection ?? null } : { fromInput: true });
     });
     this.on(this.newChatBtn, 'click', () => {
       if (!this.busy) void this.newChat();
@@ -393,8 +419,10 @@ export class PoeWidget {
       if (chip && !this.busy) this.askChip(chip.dataset.chip ?? '');
     });
     this.on(this.log, 'click', (e) => {
-      const btn = (e.target as Element | null)?.closest?.('button[data-action="new-chat"]');
-      if (btn && !this.busy) void this.newChat();
+      const action = ((e.target as Element | null)?.closest?.('button[data-action]') as HTMLElement | null)?.dataset.action;
+      if (this.busy) return;
+      if (action === 'new-chat') void this.newChat();
+      else if (action === 'retry') this.retry();
     });
 
     // pill
@@ -575,7 +603,9 @@ export class PoeWidget {
       const link = el(d, 'a', { class: 'poe-account__link', href: SIGN_IN_HREF }, again ? COPY.signInAgainLink : COPY.signInLink);
       this.account.append(link, d.createTextNode(again ? COPY.signInAgainAfter : COPY.signInAfter));
     } else if (state?.kind === 'signed-in') {
-      this.account.textContent = state.confirmed || state.handle ? COPY.knownAs(state.handle) : COPY.signedIn;
+      // "its notes" goes to /settings, where they can see each note and delete it.
+      const [before = '', after = ''] = (state.confirmed || state.handle ? COPY.knownAs(state.handle) : COPY.signedIn).split(COPY.notesLink);
+      this.account.append(before, el(d, 'a', { class: 'poe-account__link', href: '/settings' }, COPY.notesLink), after);
     }
     this.account.hidden = !this.account.firstChild;
   }
@@ -589,7 +619,7 @@ export class PoeWidget {
   private onAccountClick(event: Event): void {
     const link = (event.target as Element | null)?.closest?.('a');
     const dialog = this.doc.querySelector<HTMLDialogElement>('dialog[data-blog-signin][data-poe-ready]');
-    if (!link || !dialog) return;
+    if (!link || !dialog || link.getAttribute('href') !== SIGN_IN_HREF) return;
     event.preventDefault();
     this.root.dataset.handoff = '';
     dialog.dataset.from = 'poe';
@@ -877,6 +907,7 @@ export class PoeWidget {
     for (const entry of this.transcript) this.renderEntry(entry);
     this.updatePlaceholder();
     this.renderChips();
+    this.renderRetry();
   }
 
   private renderEntry(entry: TranscriptEntry, existing?: HTMLElement): HTMLElement {
@@ -940,6 +971,78 @@ export class PoeWidget {
     while (this.transcript.length > MAX_TRANSCRIPT) this.transcript.shift();
     while (this.renderedEntries.length > MAX_TRANSCRIPT) this.renderedEntries.shift()?.el.remove();
     if (persist) saveTranscript(this.transcript);
+    this.renderRetry();
+  }
+
+  /**
+   * The question the newest note is about, when that note is about a failure worth sending
+   * the same question again for (copy.ts offerRetry) and nothing has come after it. An older
+   * note's question is history once the chat has moved on.
+   */
+  private retryTarget(): Asked | null {
+    const last = this.transcript[this.transcript.length - 1];
+    if (last?.role !== 'note' || !noteCopy(last.code).offerRetry) return null;
+    for (let i = this.transcript.length - 2; i >= 0; i--) {
+      const entry = this.transcript[i];
+      if (entry?.role === 'you') return entry;
+    }
+    return null;
+  }
+
+  /**
+   * "try again" under the newest note, when there's a question to send again (retryTarget),
+   * and never while Poe is answering. Left alone when it's already in the right place, so
+   * focus on it stays put.
+   */
+  private renderRetry(): void {
+    const last = this.renderedEntries[this.renderedEntries.length - 1];
+    const home = !this.busy && last && last.entry === this.transcript[this.transcript.length - 1] && this.retryTarget() ? last.el : null;
+    for (const btn of Array.from(this.log.querySelectorAll('button[data-action="retry"]'))) {
+      if (btn.parentElement !== home) btn.remove();
+    }
+    if (home && !home.querySelector('button[data-action="retry"]')) {
+      home.appendChild(el(this.doc, 'button', { class: 'poe-chip poe-chip--action', type: 'button', 'data-action': 'retry' }, COPY.retry));
+    }
+  }
+
+  /** "try again": the question sent again just as it went, with its quote and selection. */
+  private retry(): void {
+    const asked = this.retryTarget();
+    if (!asked || this.busy) return;
+    // The button goes as the question does.
+    this.keepFocus();
+    // It may be back in the box after the failure. It's on its way again now, so not there too.
+    if (this.input.value.trim() === asked.text) this.input.value = '';
+    this.restored = null;
+    void this.send(asked.text, { quote: asked.quote, selection: asked.selection ?? null });
+  }
+
+  /**
+   * A question that got no answer at all goes back in the box, its quote and selection
+   * waiting to go with it if it's sent unchanged. Never over something typed since.
+   */
+  private putBack(asked: Asked): boolean {
+    if (this.input.value.trim()) return false;
+    this.input.value = asked.text;
+    this.restored = asked;
+    return true;
+  }
+
+  /**
+   * A "what's this?" answer (explain) for the next question to take along as its selection:
+   * written ahead of time, it never reached the bot, so "why is that?" would otherwise have
+   * nothing to point at. It holds until the bot answers something itself; questions that got
+   * no answer in between don't count.
+   */
+  private explainerContext(): string | null {
+    for (let i = this.transcript.length - 1; i >= 0; i--) {
+      const entry = this.transcript[i];
+      if (entry?.role !== 'poe') continue;
+      if (!entry.canned) return null;
+      const asked = this.transcript[i - 1];
+      return explainerSelection(asked?.role === 'you' ? asked.text : '', entry.text);
+    }
+    return null;
   }
 
   /** Removes every bubble but the greeting, including a partial answer that was never saved. */
@@ -976,22 +1079,36 @@ export class PoeWidget {
 
   private renderChips(): void {
     const asked = new Set(this.transcript.filter((e) => e.role === 'you').map((e) => (e as { text: string }).text.toLowerCase()));
-    const list = (this.page === 'guide' ? CHIPS_GUIDE : CHIPS_DEFAULT).filter((chip) => !asked.has(chip.toLowerCase()));
+    const list = chipsFor(this.place).filter((chip) => !asked.has(chip.toLowerCase()));
     this.chips.replaceChildren(
       ...list.map((chip) => el(this.doc, 'button', { class: 'poe-chip', type: 'button', 'data-chip': chip }, chip)),
     );
     this.chips.hidden = this.busy || list.length === 0;
   }
 
-  private askChip(chip: string): void {
-    // The chips are re-rendered and hidden while Poe answers, which would drop focus to
-    // <body>. Phones focus the log, so the on-screen keyboard stays down.
+  /**
+   * Before a button in the log goes (the chips are re-rendered and hidden while Poe answers,
+   * and "try again" goes once it's pressed), which would drop focus to <body>: the input,
+   * or on phones the log, so the on-screen keyboard stays down.
+   */
+  private keepFocus(): void {
     if (this.isPhone() || isTouchFirst(this.win)) this.log.focus({ preventScroll: true });
     else this.focusInput();
+  }
+
+  private askChip(chip: string): void {
+    this.keepFocus();
+    // Asking for a summary brings its own context, never an explainer's (selection: null).
     if (chip === COPY.summarize) {
       const root = this.doc.querySelector(ASKABLE_SELECTOR);
       const section = root ? currentSection(root, this.win.innerHeight * 0.35) : null;
-      void this.send(chip, section ? { selection: section.text, quote: section.title } : {});
+      void this.send(chip, section ? { selection: section.text, quote: section.title } : { selection: null });
+      return;
+    }
+    if (chip === COPY.summarizeIssue) {
+      // A whole issue is longer than a request can carry, and Poe can read it for itself from
+      // the page's address (the bot's read_dispatch), so the title only shows whose issue it is.
+      void this.send(chip, { quote: this.place.title ?? undefined, selection: null });
       return;
     }
     void this.send(chip);
@@ -1009,6 +1126,7 @@ export class PoeWidget {
     if (busy) this.log.setAttribute('aria-busy', 'true');
     else this.log.removeAttribute('aria-busy');
     this.renderChips();
+    this.renderRetry();
     if (busy) this.hidePill();
   }
 
@@ -1026,10 +1144,14 @@ export class PoeWidget {
   /**
    * Sends one message. Resolves when the turn has ended. Returns false when
    * nothing was sent (empty message, or a turn already in flight).
+   *
+   * Without a `selection` of its own, a question after a "what's this?" answer takes that
+   * answer along (explainerContext); `selection: null` sends none at all.
    */
-  async send(message: string, extra: { selection?: string; quote?: string; fromInput?: boolean } = {}): Promise<boolean> {
+  async send(message: string, extra: { selection?: string | null; quote?: string; fromInput?: boolean } = {}): Promise<boolean> {
     if (this.busy) return false;
-    const request = buildRequest(message, this.win.location?.pathname ?? '/', extra.selection);
+    const selection = extra.selection === undefined ? this.explainerContext() : extra.selection;
+    const request = buildRequest(message, this.win.location?.pathname ?? '/', selection);
     if (!request) return false;
 
     this.setBusy(true);
@@ -1038,8 +1160,9 @@ export class PoeWidget {
     // Poe has answered before in this transcript; a fresh server conversation needs saying.
     // An answer written ahead of time (explain) was never the bot's to remember.
     const hadAnswers = this.transcript.some((e) => e.role === 'poe' && !e.canned);
-    const you: TranscriptEntry = { role: 'you', text: request.message };
+    const you: Asked = { role: 'you', text: request.message };
     if (extra.quote) you.quote = extra.quote.slice(0, 300);
+    if (request.selection) you.selection = request.selection;
     this.pushEntry(you);
     if (extra.fromInput) this.input.value = '';
     this.showStatus(DIGGING_LINES[Math.floor(Math.random() * DIGGING_LINES.length)] ?? COPY.digging);
@@ -1073,6 +1196,8 @@ export class PoeWidget {
     const controller = new AbortController();
     this.turnController = controller;
     let failure: PoeError | null = null;
+    // "done" with no answer in it: a failure like the others, as far as the reader goes.
+    let emptied = false;
 
     // "new chat" just now: let its DELETE clear the cookie before this question goes out.
     if (this.resetting) await this.resetting;
@@ -1133,10 +1258,7 @@ export class PoeWidget {
           settle(anonymous);
           const finalText = text.trim() ? text : lastNonEmpty(blocks);
           if (!finalText.trim()) {
-            (bubble as HTMLElement | null)?.remove();
-            this.pushEntry({ role: 'note', code: 'empty' });
-            this.announce(noteCopy('empty').text);
-            this.setTurnMood('error', ERROR_MS);
+            emptied = true;
             return;
           }
           const result = renderAnswer(finalText, links, this.doc);
@@ -1160,8 +1282,9 @@ export class PoeWidget {
 
     const partialIndex = lastNonEmptyIndex(blocks);
     const partial = partialIndex === -1 ? '' : (blocks[partialIndex] as string);
-    if (outcome === 'error' && failure) {
-      const error = failure as PoeError;
+    const error: { code: NoteCode; retryAfter?: number } | null =
+      outcome === 'error' && failure ? (failure as PoeError) : (emptied as boolean) ? { code: 'empty' } : null;
+    if (error) {
       if (bubble && partial) {
         // Keep what already streamed on screen, rendered safely without links. Only text a block
         // event confirmed is saved as Poe's answer: raw deltas may hold a retried step twice.
@@ -1178,7 +1301,11 @@ export class PoeWidget {
       const note: TranscriptEntry = { role: 'note', code: error.code };
       if (error.retryAfter) note.retryAfter = error.retryAfter;
       this.pushEntry(note);
-      this.announce(noteCopy(error.code, error.retryAfter).text);
+      // Not a word of an answer came: the question goes back in the box to send again or change.
+      const back = !partial && this.putBack(you);
+      const copy = noteCopy(error.code, error.retryAfter);
+      // "try again" comes in with setBusy(false) below, under this note (renderRetry).
+      this.announce([copy.text, back ? COPY.questionBack : '', copy.offerRetry ? COPY.retryAnnounce : ''].filter(Boolean).join(' '));
       if (error.code === 'not_configured' || error.code === 'offline') this.setTurnMood('offline');
       else this.setTurnMood('error', ERROR_MS);
     } else if (outcome === 'aborted') {
@@ -1341,8 +1468,9 @@ export class PoeWidget {
   /**
    * A page's "what's this?" (say.ts explain): the chat opens on the reader's question and
    * Poe's answer, written ahead of time, as a turn like any other, so a follow-up reads on
-   * from it. Asked again straight after, the chat just opens on it. While a turn is in
-   * flight the chat only opens. False when it can't open (another dialog is up).
+   * from it, and the bot hears what it follows on from (explainerContext). Asked again
+   * straight after, the chat just opens on it. While a turn is in flight the chat only
+   * opens. False when it can't open (another dialog is up).
    */
   explain(explanation: PoeExplanation): boolean {
     this.open({ opener: explanation.opener ?? null, via: explanation.via ?? 'pointer' });

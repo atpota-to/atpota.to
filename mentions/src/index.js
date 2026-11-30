@@ -34,7 +34,7 @@ const stats = {
   candidates: 0, matched: 0, duplicates: 0, self: 0,
   gated: 0, passed: 0, byGate: {},
   dispatched: 0, dispatchErrors: 0,
-  drafts: 0, callbackDuplicates: 0, callbackInvalid: 0,
+  drafts: 0, silences: 0, turnsFailed: 0, callbackDuplicates: 0, callbackInvalid: 0,
   callbackUnauthorized: 0, callbackOrphans: 0,
   sweeps: 0, sweepFound: 0, sweepErrors: 0,
   reconcileRetried: 0, reconcileAbandoned: 0, reconcileStale: 0,

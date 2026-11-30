@@ -119,6 +119,72 @@ test("person notes edited by an admin follow the repo's rules and go to the drop
   }
 });
 
+test("a person sees every note Poe keeps about them, held-back ones marked, and nobody else's", async () => {
+  const did = "did:plc:eeeeeeeeeeeeeeeeeeeeeeee";
+  const key = keys.slotKey("person", personScope(did));
+  const long = `likes ${"very ".repeat(70)}long notes`;
+  // Notes saved before the publishing rules, the way eve wrote them.
+  await memory.memoryStore.write({ key, signal, expectedVersion: null, content: memory.formatNotes(3, [
+    { index: 0, text: "builds feeds" },
+    { index: 2, text: "blogs at https://someone.example" },
+    { index: 3, text: long },
+  ]) });
+  assert.deepEqual(await admin.ownNotes(did, signal), [
+    { index: 0, text: "builds feeds", heldBack: false },
+    { index: 2, text: "blogs at https://someone.example", heldBack: true },
+    { index: 3, text: long, heldBack: true },
+  ]);
+  assert.deepEqual(await admin.ownNotes("did:plc:ffffffffffffffffffffffff", signal), [], "someone Poe never met has none");
+});
+
+test("a person deleting one note rewrites the recalled copy and hands the new version to the droplet", async () => {
+  const fake = droplet();
+  try {
+    const did = "did:plc:gggggggggggggggggggggggg";
+    const key = keys.slotKey("person", personScope(did));
+    await memory.memoryStore.write({ key, signal, expectedVersion: null, content: memory.formatNotes(4, [
+      { index: 1, text: "builds labelers" },
+      { index: 4, text: "prefers short answers" },
+    ]) });
+    const result = await admin.removeOwnNote(did, 1, signal);
+    assert.deepEqual(result, { notes: [{ index: 4, text: "prefers short answers", heldBack: false }], published: true });
+    // The document Poe recalls, with the counter kept so the number is never reused.
+    const stored = memory.formatNotes(4, [{ index: 4, text: "prefers short answers" }]);
+    assert.equal((await memory.memoryStore.read({ key, signal })).content, stored);
+    // Handed over exactly as after person__remove_memory: the droplet stores it, logs it and publishes it.
+    assert.deepEqual(fake.sent, [{ url: "https://droplet.example/memory", body: { did, content: stored } }]);
+
+    await assert.rejects(admin.removeOwnNote(did, 1, signal), (err) => err.status === 404, "already gone");
+    await assert.rejects(admin.removeOwnNote("did:plc:hhhhhhhhhhhhhhhhhhhhhhhh", 0, signal), (err) => err.status === 404);
+    assert.equal(fake.sent.length, 1, "nothing more was handed over");
+    assert.equal(await memory.memoryStore.read({ key: keys.slotKey("person", personScope("did:plc:hhhhhhhhhhhhhhhhhhhhhhhh")), signal }), null,
+      "no document is made for someone Poe never met");
+  } finally {
+    fake.restore();
+  }
+});
+
+test("a delete still lands when the droplet is down, and says the public copy hasn't caught up", async () => {
+  const did = "did:plc:iiiiiiiiiiiiiiiiiiiiiiii";
+  const key = keys.slotKey("person", personScope(did));
+  await memory.memoryStore.write({ key, signal, expectedVersion: null, content: memory.formatNotes(0, [{ index: 0, text: "builds feeds" }]) });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(null, { status: 503 });
+  process.env.DROPLET_CALLBACK_URL = "https://droplet.example/callback";
+  process.env.DROPLET_SHARED_SECRET = "droplet-secret";
+  const original = console.error;
+  console.error = () => undefined;
+  try {
+    assert.deepEqual(await admin.removeOwnNote(did, 0, signal), { notes: [], published: false });
+    assert.deepEqual(await memory.readNotes(key, signal), []);
+  } finally {
+    console.error = original;
+    globalThis.fetch = realFetch;
+    delete process.env.DROPLET_CALLBACK_URL;
+    delete process.env.DROPLET_SHARED_SECRET;
+  }
+});
+
 test("the overview shows every shared slot, each operator's notes, and the journals' archives", async () => {
   await admin.runAdminCall({ action: "add", by: ADMIN, slot: "operator-notes", did: OPERATOR, text: "likes short answers" }, signal);
   await admin.runAdminCall({ action: "add", by: ADMIN, slot: "life", text: "watched a storm" }, signal);

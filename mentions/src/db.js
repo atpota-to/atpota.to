@@ -94,7 +94,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS rejections (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     queue_id    INTEGER REFERENCES queue(id),
-    direction   TEXT NOT NULL,             -- inbound | outbound
+    direction   TEXT NOT NULL,             -- inbound | outbound | agent (a turn that failed)
     gate        TEXT NOT NULL,
     detail      TEXT,
     subject     TEXT,                      -- the post text (inbound) or draft (outbound)
@@ -102,7 +102,9 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS rejections_gate_idx ON rejections (gate, rejected_at);
 
-  -- Opt-outs and manual blocks. Permanent; no appeal flow in v1.
+  -- Opt-outs and manual blocks. An opt-out can be undone by the person ("poe come
+  -- back", gates/inbound.js comeBackPhrase) or by an admin on the admin page;
+  -- a manual block only by an admin.
   CREATE TABLE IF NOT EXISTS denylist (
     did        TEXT PRIMARY KEY,
     reason     TEXT NOT NULL,              -- opt_out | manual
@@ -499,6 +501,19 @@ export function rearmForRetry(id) {
   `).run(nowIso(), id);
 }
 
+/**
+ * Make a row that is waiting on the agent due at the next reconcile sweep.
+ *
+ * reconcile.js re-dispatches `sent_to_agent` rows whose `sent_at` is older than
+ * the stuck window. When the agent reports that a turn failed, waiting out that
+ * window helps nobody, so `sent_at` is moved back past it. The sweep then
+ * applies its usual checks (nap, staleness, live approvals, attempt cap).
+ */
+export function makeDueForRetry(id, stuckMin) {
+  const due = new Date(Date.now() - stuckMin * 60000 - 1000).toISOString();
+  db.prepare(`UPDATE queue SET sent_at = ? WHERE id = ? AND status = 'sent_to_agent'`).run(due, id);
+}
+
 /** Claim the draft key for a queue row. False if some other row already holds
  *  it — which is how a duplicate callback delivery is collapsed to one post. */
 export function claimDraftKey(id, key) {
@@ -559,6 +574,25 @@ export function recordReply(r) {
 // --- denylist / backoff ---------------------------------------------------
 export function isDenied(did) {
   return !!db.prepare(`SELECT 1 AS hit FROM denylist WHERE did = ?`).get(did);
+}
+/** Whether this account is on the denylist because it asked to be left alone. */
+export function isOptedOut(did) {
+  return !!db.prepare(`SELECT 1 AS hit FROM denylist WHERE did = ? AND reason = 'opt_out'`).get(did);
+}
+/** Take an account off the denylist. Returns the row it had, or null. */
+export function undeny(did, { onlyReason = null } = {}) {
+  const row = db.prepare(`SELECT * FROM denylist WHERE did = ?`).get(did);
+  if (!row || (onlyReason && row.reason !== onlyReason)) return null;
+  db.prepare(`DELETE FROM denylist WHERE did = ?`).run(did);
+  logger.warn('denylist remove', { did, reason: row.reason });
+  return row;
+}
+/** Everyone on the denylist, newest first, with the handle they last wrote to Poe with. */
+export function denylist() {
+  return db.prepare(`SELECT d.did, d.reason, d.detail, d.added_at,
+      (SELECT q.author_handle FROM queue q WHERE q.author_did = d.did AND q.author_handle IS NOT NULL
+        ORDER BY q.id DESC LIMIT 1) AS handle
+    FROM denylist d ORDER BY d.added_at DESC`).all();
 }
 export function deny(did, reason, detail) {
   db.prepare(
@@ -675,6 +709,83 @@ export function recordRejection(queueId, direction, gate, detail, subject) {
     INSERT INTO rejections (queue_id, direction, gate, detail, subject, rejected_at)
     VALUES (?,?,?,?,?,?)
   `).run(queueId ?? null, direction, gate, detail ?? null, subject ?? null, nowIso());
+}
+
+// --- review labels ----------------------------------------------------------
+// An admin's verdict on something Poe didn't say, tapped on the admin page's
+// "what poe didn't say" panel (admin.js adminOutcomes): a mention a gate dropped,
+// a draft a gate refused or Poe declined, a fallback reply, or a weather moment
+// that wasn't posted. One label per admin per row, so tapping again changes it
+// rather than adding another. `npm run export-labels` turns them into eval cases.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS review_label (
+    kind        TEXT NOT NULL,             -- a key of REVIEW_VERDICTS
+    ref_id      INTEGER NOT NULL,          -- the queue, rejections or weather_post row it is about
+    verdict     TEXT NOT NULL,             -- one of REVIEW_VERDICTS[kind]
+    by_did      TEXT NOT NULL,             -- the admin who labelled it
+    labeled_at  TEXT NOT NULL,
+    note        TEXT,
+    PRIMARY KEY (kind, ref_id, by_did)
+  );
+  CREATE INDEX IF NOT EXISTS review_label_verdict_idx ON review_label (verdict, labeled_at);
+`);
+
+/**
+ * The kinds of thing Poe didn't say, and the two verdicts each can get. The row
+ * each kind's ref_id names:
+ *   gated     queue.id        a mention an inbound gate dropped
+ *   refused   rejections.id   a draft an outbound gate refused
+ *   declined  queue.id        a draft that chose not to answer (non_answer)
+ *   fallback  queue.id        a fixed "ask me again" reply, sent after a rewrite was refused too
+ *   weather   weather_post.id a weather moment skipped, held, rejected or expired
+ */
+export const REVIEW_VERDICTS = {
+  gated: ['should_have_answered', 'good_call'],
+  refused: ['should_have_answered', 'good_call'],
+  declined: ['should_have_answered', 'good_call'],
+  fallback: ['should_have_answered', 'good_call'],
+  weather: ['should_have_posted', 'good_skip'],
+};
+export const REVIEW_KINDS = Object.keys(REVIEW_VERDICTS);
+const NOTE_MAX = 500;
+
+/** Label a row, or change this admin's label on it. Idempotent per (kind, ref_id, by_did). */
+export function setReviewLabel({ kind, refId, verdict, byDid, note = null }) {
+  if (!REVIEW_VERDICTS[kind]?.includes(verdict)) throw new Error(`no verdict ${verdict} for ${kind}`);
+  const text = typeof note === 'string' && note.trim() ? note.trim().slice(0, NOTE_MAX) : null;
+  db.prepare(`
+    INSERT INTO review_label (kind, ref_id, verdict, by_did, labeled_at, note) VALUES (?,?,?,?,?,?)
+    ON CONFLICT(kind, ref_id, by_did) DO UPDATE SET verdict = excluded.verdict, labeled_at = excluded.labeled_at,
+      note = excluded.note
+  `).run(kind, refId, verdict, byDid, nowIso(), text);
+}
+
+/** Take this admin's label off a row. True when there was one. */
+export function clearReviewLabel(kind, refId, byDid) {
+  return db.prepare(`DELETE FROM review_label WHERE kind = ? AND ref_id = ? AND by_did = ?`)
+    .run(kind, refId, byDid).changes > 0;
+}
+
+/** Every label on these rows of one kind: Map(ref_id -> [{ by, verdict, note, labeledAt }]). */
+export function reviewLabelsFor(kind, refIds) {
+  const out = new Map();
+  if (!refIds.length) return out;
+  const rows = db.prepare(`SELECT ref_id, by_did, verdict, note, labeled_at FROM review_label
+    WHERE kind = ? AND ref_id IN (SELECT value FROM json_each(?)) ORDER BY labeled_at`).all(kind, JSON.stringify(refIds));
+  for (const r of rows) {
+    const id = Number(r.ref_id);
+    if (!out.has(id)) out.set(id, []);
+    out.get(id).push({ by: r.by_did, verdict: r.verdict, note: r.note ?? null, labeledAt: r.labeled_at });
+  }
+  return out;
+}
+
+/** Labels for the export, oldest first, optionally of one kind or verdict, or since a time. */
+export function reviewLabels({ kind = null, verdict = null, sinceIso = null } = {}) {
+  return db.prepare(`SELECT kind, ref_id, by_did, verdict, note, labeled_at FROM review_label
+    WHERE (?1 IS NULL OR kind = ?1) AND (?2 IS NULL OR verdict = ?2) AND (?3 IS NULL OR labeled_at >= ?3)
+    ORDER BY labeled_at, kind, ref_id`).all(kind, verdict, sinceIso)
+    .map((r) => ({ kind: r.kind, refId: Number(r.ref_id), by: r.by_did, verdict: r.verdict, note: r.note ?? null, labeledAt: r.labeled_at }));
 }
 
 // --- scan budget ----------------------------------------------------------

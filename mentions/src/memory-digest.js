@@ -1,6 +1,8 @@
 // memory-digest.js
 // Once a week, a short DM to the operator saying what the potato remembered and
-// forgot, from the backup log (memory-log.js) and the guidance store. Plus the
+// forgot, from the backup log (memory-log.js) and the guidance store, and how its
+// week went: what it answered, what the gates refused, the weather it skipped
+// (outcomes.js). Plus the
 // memory chores that run on the droplet's clock, once a day each:
 //
 //   prune     versions past memory-log's RETAIN_DAYS
@@ -22,6 +24,7 @@ import { weeklySlot } from './dispatch-drafts.js';
 import { addGuidance, guidanceChangedSince } from './guidance.js';
 import { logMemoryVersion, memoryChangesSince, notesIn, pruneMemoryVersions } from './memory-log.js';
 import { rollUpOnAgent, snapshotFromAgent } from './agent-memory.js';
+import { formatOutcomes, weekOutcomes } from './outcomes.js';
 
 db.db.exec(`
   CREATE TABLE IF NOT EXISTS memory_digest (
@@ -59,7 +62,7 @@ const short = (text, n = 140) => {
 };
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-/** The digest for the week before `nowMs`, for this operator, or null when nothing changed. */
+/** The digest for the week before `nowMs`, for this operator, or null when nothing happened. */
 export function composeDigest(nowMs, operatorDid) {
   const since = new Date(nowMs - 7 * DAY_MS).toISOString();
   const until = new Date(nowMs).toISOString();
@@ -87,10 +90,12 @@ export function composeDigest(nowMs, operatorDid) {
     lines.push('', `guidance: ${guidance.added.length} added, ${guidance.retired.length} retired`);
     for (const g of guidance.added.slice(-3)) lines.push(`- ${g.arenas.join('+')}: ${short(g.text, 120)}`);
   }
-  if (!lines.length) return null;
+  const did = formatOutcomes(weekOutcomes(nowMs));
+  if (!lines.length && !did.length) return null;
   return [
-    "here's what i remembered this week (。•̀ᴗ-)✧",
-    ...lines,
+    ...(did.length ? ['how i did this week:', ...did] : []),
+    ...(did.length && lines.length ? [''] : []),
+    ...(lines.length ? ["here's what i remembered this week (。•̀ᴗ-)✧", ...lines] : []),
     '',
     `everything, with history and undo: ${ADMIN_PAGE}`,
   ].join('\n');

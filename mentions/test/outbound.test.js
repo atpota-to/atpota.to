@@ -198,6 +198,18 @@ test('when the turn supplies its tool-result links, the rule is enforced exactly
   assert.equal(r.gate, 'unsourced_link');
 });
 
+test('an empty list of tool-result links is exact: a reply with no lookups carries no link', () => {
+  // The agent sends links: [] when no tool returned a URL. Falling back to the
+  // host allowlist there let an invented aturi.to path through.
+  const r = evaluateOutbound('see https://aturi.to/profile/made.up.handle', deps({ allowedLinks: new Set() }));
+  assert.equal(r.gate, 'unsourced_link');
+  assert.match(r.detail, /was not in this turn's tool results/);
+  // A draft with no links still passes with an empty list.
+  assert.equal(evaluateOutbound('a lexicon is a schema for records', deps({ allowedLinks: new Set() })).ok, true);
+  // Only a caller that sends no list at all gets the host allowlist.
+  assert.equal(evaluateOutbound('see https://aturi.to/profile/made.up.handle', deps({ allowedLinks: null })).ok, true);
+});
+
 test('a draft byte-identical to the last reply to that account is rejected', () => {
   const draft = 'A lexicon is a schema.';
   assert.equal(evaluateOutbound(draft, deps({ lastReplyText: draft })).gate, 'duplicate');
