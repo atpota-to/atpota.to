@@ -20,7 +20,7 @@ import {
   type LeafletPage,
 } from './blocks.js';
 import type { BlogComment, Discussion } from './discussion.js';
-import { aturiUrl, escapeAttr, escapeHtml, jsonForScript } from './html.js';
+import { aturiUrl, escapeAttr, escapeHtml, jsonForScript, linkAttrs } from './html.js';
 import { documentPath, type BlogDocument, type Publication } from './records.js';
 import { FootnoteList, renderRichText } from './richtext.js';
 import { BLUESKY_APP, shareHtml, shareText, type ShareApp } from './share.js';
@@ -212,7 +212,7 @@ const NOTICE_LINE = '<p class="blog-notice" data-blog-notice aria-live="polite" 
 function altLinks(site: SiteInfo, afterForm: boolean): string {
   return altLinksHtml([
     subscribeButton(site),
-    `<a class="blog-alt__link" href="${escapeAttr(profileUrl(site.handle))}">follow ${escapeHtml(bylineName(site.handle))} ${ARROW}</a>`,
+    `<a class="blog-alt__link"${linkAttrs(profileUrl(site.handle))}>follow ${escapeHtml(bylineName(site.handle))} ${ARROW}</a>`,
     feedLinkHtml(FEED_PATH, FEED_URL),
   ], afterForm);
 }
@@ -403,7 +403,7 @@ export function postPage(input: PostInput): Page {
     (preview ? previewNote(preview) : '') +
     `<nav class="post__crumbs" aria-label="breadcrumb"><ol class="post__crumbs-list" role="list"><li><a href="${BLOG_PATH}">${escapeHtml(site.name)}</a></li><li aria-current="page"><time datetime="${escapeAttr(doc.publishedAt)}">${escapeHtml(formatDate(doc.publishedAt))}</time></li></ol></nav>` +
     `<h1 class="post__title" id="post-title">${escapeHtml(doc.title)}</h1>` +
-    `<p class="post__meta"><span>${minutes} min read</span><span aria-hidden="true">·</span><span>by <a href="${escapeAttr(profileUrl(site.handle))}">${escapeHtml(bylineName(site.handle))}</a></span>` +
+    `<p class="post__meta"><span>${minutes} min read</span><span aria-hidden="true">·</span><span>by <a${linkAttrs(profileUrl(site.handle))}>${escapeHtml(bylineName(site.handle))}</a></span>` +
     (doc.updatedAt && doc.updatedAt.slice(0, 10) !== doc.publishedAt.slice(0, 10)
       ? `<span aria-hidden="true">·</span><span>updated <time datetime="${escapeAttr(doc.updatedAt)}">${escapeHtml(formatDate(doc.updatedAt))}</time></span>`
       : '') +
@@ -438,14 +438,14 @@ export function postPage(input: PostInput): Page {
     altLinks(site, !!endForm) +
     `<div class="post-end__actions">` +
     recommendButton(discussion) +
-    (reply ? `<a class="btn btn--outline btn--sm" href="${escapeAttr(reply)}">reply on bluesky ${ARROW}</a>` : '') +
+    (reply ? `<a class="btn btn--outline btn--sm"${linkAttrs(reply)}>reply on bluesky ${ARROW}</a>` : '') +
     `</div>` +
     NOTICE_LINE +
     `</div>` +
     (discussion ? discussionHtml(site, doc, discussion, share) : '') +
     nav +
     (record
-      ? `<p class="post-end__record">this post is a <code>site.standard.document</code> record on ${escapeHtml(bylineName(site.owner))}'s pds. <a href="${escapeAttr(record)}">open the record</a></p>`
+      ? `<p class="post-end__record">this post is a <code>site.standard.document</code> record on ${escapeHtml(bylineName(site.owner))}'s pds. <a${linkAttrs(record)}>open the record</a></p>`
       : '') +
     `</aside>` +
     `</div>`;
@@ -521,8 +521,8 @@ export function commentHtml(c: BlogComment, depth = 1): string {
     : '';
   return (
     `<li class="comment" data-comment="${escapeAttr(c.uri)}" data-comment-author="${escapeAttr(c.did)}" data-comment-depth="${depth}">` +
-    `<div class="comment__head">${avatar}<span class="comment__who"><a class="comment__name" href="${escapeAttr(profile)}">${escapeHtml(author.name)}</a>${handle}${badge}</span>` +
-    (record ? `<a class="comment__time" href="${escapeAttr(record)}">${time}</a>` : `<span class="comment__time">${time}</span>`) +
+    `<div class="comment__head">${avatar}<span class="comment__who"><a class="comment__name"${linkAttrs(profile)}>${escapeHtml(author.name)}</a>${handle}${badge}</span>` +
+    (record ? `<a class="comment__time"${linkAttrs(record)}>${time}</a>` : `<span class="comment__time">${time}</span>`) +
     `</div>` +
     `<div class="comment__body">${text}</div>` +
     `<div class="comment__actions" data-comment-actions></div>` +
@@ -544,7 +544,7 @@ export function discussionHtml(site: SiteInfo, doc: BlogDocument, d: Discussion,
   if (!ok) {
     note =
       `<p class="post-talk__note" data-comment-note>comments didn't load just now.` +
-      (leaflet ? ` <a href="${escapeAttr(leaflet)}">read them on ${escapeHtml(new URL(leaflet).hostname)}</a>, or try again in a minute.` : ' try again in a minute.') +
+      (leaflet ? ` <a${linkAttrs(leaflet)}>read them on ${escapeHtml(new URL(leaflet).hostname)}</a>, or try again in a minute.` : ' try again in a minute.') +
       `</p>`;
   } else if (d.count === 0) {
     note = `<p class="post-talk__note" data-comment-empty>no comments yet.</p>`;

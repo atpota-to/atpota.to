@@ -4,7 +4,7 @@
  * through escapeHtml / escapeAttr, and every href or src through one of the checks below.
  */
 
-import { SITE_ORIGIN } from './config.js';
+import { isOffsite, relTokens } from '../../shared/links.js';
 
 export function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -72,28 +72,13 @@ export function safeHref(value: unknown): string | null {
   return httpUrl(v);
 }
 
-const SITE_HOST = new URL(SITE_ORIGIN).hostname;
-
-/** An http(s) link to somewhere other than atpota.to (fragments and mailto: are not). */
-export function isOffsite(href: string): boolean {
-  let url: URL;
-  try {
-    url = new URL(href);
-  } catch {
-    return false;
-  }
-  return (url.protocol === 'https:' || url.protocol === 'http:') && url.hostname.replace(/^www\./, '') !== SITE_HOST;
-}
-
 /**
- * The attributes for a link in a post: its href, and for a link off the site
- * target="_blank" so the reader keeps their place in the post. `rel` adds tokens
- * (comments mark their links ugc nofollow). Starts with a space, for `<a${linkAttrs(..)}>`.
+ * A link's href, and for a link off the site target="_blank" (shared/links.ts). `rel` adds
+ * tokens (comments mark their links ugc nofollow). Starts with a space: `<a${linkAttrs(..)}>`.
  */
 export function linkAttrs(href: string, rel: readonly string[] = []): string {
-  const offsite = isOffsite(href);
-  const tokens = offsite ? [...rel, 'noopener'] : rel;
-  return ` href="${escapeAttr(href)}"${offsite ? ' target="_blank"' : ''}${tokens.length ? ` rel="${tokens.join(' ')}"` : ''}`;
+  const tokens = relTokens(href, rel);
+  return ` href="${escapeAttr(href)}"${isOffsite(href) ? ' target="_blank"' : ''}${tokens.length ? ` rel="${escapeAttr(tokens.join(' '))}"` : ''}`;
 }
 
 /** "https://www.example.com/a" -> "example.com" for link cards. */

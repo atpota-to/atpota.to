@@ -23,6 +23,7 @@
  * (garden-teaser.ts, loaded when it comes near the screen).
  */
 
+import { applyNewTab } from '../../shared/links.js';
 import { initPet } from './pet';
 import { initScene } from './scene';
 import { initWeather } from './weather';
@@ -424,6 +425,7 @@ function renderItem(item: FeedItem, now: Date): HTMLLIElement {
   meta.append(el('span', 'home-feed__source', SOURCE_LABELS[item.source]));
   const link = el('a', 'home-feed__link');
   link.href = item.url;
+  applyNewTab(link);
   const date = new Date(item.createdAt);
   const time = document.createElement('time');
   time.dateTime = item.createdAt;

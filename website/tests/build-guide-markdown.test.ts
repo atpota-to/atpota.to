@@ -62,12 +62,11 @@ describe('renderGuide on the real guide', () => {
     }
   });
 
-  it('keeps links in the same tab', () => {
+  it('opens its links, all off-site, in a new tab', () => {
     const links = [...guide.html.matchAll(/<a ([^>]*)>/g)].map((m) => m[1]!);
     expect(links.length).toBe(46);
     for (const attrs of links) {
-      expect(attrs).not.toContain('target=');
-      expect(attrs).toMatch(/^href="https:\/\//);
+      expect(attrs).toMatch(/^href="https:\/\/[^"]*" target="_blank" rel="noopener"$/);
     }
   });
 

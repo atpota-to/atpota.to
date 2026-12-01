@@ -14,6 +14,7 @@
 
 import { SESSION_EVENT, sharedAuth, type Auth, type Session, type SessionEventDetail } from '../blog/auth';
 import { el, isBusy, setBusy } from '../blog/signin';
+import { newTab } from '../../shared/links.js';
 
 export const POE_SERVICE_DID = 'did:web:atpota.to';
 export const POE_ADMIN_LXM = 'to.atpota.poe.admin';
@@ -306,7 +307,7 @@ export async function init(opts: AdminOptions = {}): Promise<void> {
     for (const [k, v] of facts) list.append(el(doc, 'dt', {}, k), el(doc, 'dd', {}, v));
     stateBody.append(list);
     if (state.dispatch?.draft?.preview) {
-      stateBody.append(el(doc, 'a', { class: 'admin-link', href: state.dispatch.draft.preview, rel: 'noreferrer' }, 'read the draft'));
+      stateBody.append(el(doc, 'a', { class: 'admin-link', href: state.dispatch.draft.preview, ...newTab(state.dispatch.draft.preview, ['noreferrer']) }, 'read the draft'));
     }
   }
 
@@ -548,7 +549,7 @@ export async function init(opts: AdminOptions = {}): Promise<void> {
       const open = el(doc, 'button', { type: 'button', class: 'btn btn--ghost btn--sm' }, 'open');
       const slot = el(doc, 'div', {});
       li.append(
-        el(doc, 'a', { class: 'admin-link', href: `https://bsky.app/profile/${person.did}`, rel: 'noreferrer', title: person.did },
+        el(doc, 'a', { class: 'admin-link', href: `https://bsky.app/profile/${person.did}`, target: '_blank', rel: 'noreferrer', title: person.did },
           person.handle ? `@${person.handle}` : person.did),
         el(doc, 'span', { class: 'admin-muted' }, ` · ${count(person.notes, 'note')}${person.heldBack ? `, ${person.heldBack} held back` : ''} · ${day(person.updatedAt)}${person.published ? '' : ' · not public yet'}`),
         open, slot,
@@ -578,7 +579,7 @@ export async function init(opts: AdminOptions = {}): Promise<void> {
         el(doc, 'p', { class: 'admin-reply__asked' }, r.asked ?? ''),
         el(doc, 'p', { class: 'admin-reply__said' }, r.reply ?? ''),
       );
-      if (r.replyUrl) li.append(el(doc, 'a', { class: 'admin-link', href: r.replyUrl, rel: 'noreferrer' }, 'on bluesky'));
+      if (r.replyUrl) li.append(el(doc, 'a', { class: 'admin-link', href: r.replyUrl, ...newTab(r.replyUrl, ['noreferrer']) }, 'on bluesky'));
       list.append(li);
     }
     if (!list.childElementCount) list.append(el(doc, 'li', { class: 'admin-muted' }, 'no replies yet.'));
@@ -719,8 +720,8 @@ export async function init(opts: AdminOptions = {}): Promise<void> {
     if (row.detail) li.append(el(doc, 'p', { class: 'admin-muted' }, `why: ${row.detail}`));
     if (row.kind === 'refused' && row.next) li.append(el(doc, 'p', { class: 'admin-muted' }, `after that: ${row.next}`));
     const links = el(doc, 'div', { class: 'admin-row' });
-    if (row.url) links.append(el(doc, 'a', { class: 'admin-link', href: row.url, rel: 'noreferrer' }, 'their post'));
-    if (row.replyUrl) links.append(el(doc, 'a', { class: 'admin-link', href: row.replyUrl, rel: 'noreferrer' }, "poe's reply"));
+    if (row.url) links.append(el(doc, 'a', { class: 'admin-link', href: row.url, ...newTab(row.url, ['noreferrer']) }, 'their post'));
+    if (row.replyUrl) links.append(el(doc, 'a', { class: 'admin-link', href: row.replyUrl, ...newTab(row.replyUrl, ['noreferrer']) }, "poe's reply"));
     if (links.childElementCount) li.append(links);
 
     const taps = el(doc, 'div', { class: 'admin-row admin-verdicts', role: 'group', 'aria-label': 'was that right?' });
@@ -801,7 +802,7 @@ export async function init(opts: AdminOptions = {}): Promise<void> {
       const who = person.handle ? `@${person.handle}` : person.did;
       const why = `${person.reason === 'opt_out' ? 'opted out' : 'blocked'}${person.detail ? ` (${person.detail})` : ''}`;
       li.append(
-        el(doc, 'a', { class: 'admin-link', href: `https://bsky.app/profile/${person.did}`, rel: 'noreferrer', title: person.did }, who),
+        el(doc, 'a', { class: 'admin-link', href: `https://bsky.app/profile/${person.did}`, target: '_blank', rel: 'noreferrer', title: person.did }, who),
         el(doc, 'span', { class: 'admin-muted' }, ` · ${why} · ${day(person.addedAt)}`),
         lift,
       );

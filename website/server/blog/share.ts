@@ -17,7 +17,7 @@
  */
 
 import { TtlCache, type Fetch } from './atproto.js';
-import { escapeAttr, escapeHtml, httpUrl } from './html.js';
+import { escapeAttr, escapeHtml, httpUrl, linkAttrs } from './html.js';
 
 export const WAYPOINTS_URL = 'https://aturi.to/api/waypoints?capability=compose';
 export const WAYPOINTS_TTL_MS = 60 * 60_000;
@@ -140,7 +140,7 @@ export function shareHtml(apps: readonly ShareApp[], text: string): string {
     `<ul class="post-share__list" role="list" aria-labelledby="post-share-label" data-share-list>` +
     list.map((app) => `<li>${link(app, 'class="post-share__app"', `${escapeHtml(app.name)}${ARROW}`)}</li>`).join('') +
     `</ul>` +
-    `<p class="post-share__fine">${escapeHtml(SHARE_COPY.fine)} <a href="https://aturi.to">aturi</a></p>` +
+    `<p class="post-share__fine">${escapeHtml(SHARE_COPY.fine)} <a${linkAttrs('https://aturi.to')}>aturi</a></p>` +
     `</div>` +
     `</details>`
   );

@@ -40,6 +40,7 @@ import { clearPending, localStoreFor, readPending, safeReturnTo, savePending, se
 import type { KeyValueStore } from '../poe/storage';
 import { burst, cheer } from './burst';
 import { speciesOf } from '../../shared/garden-rules.js';
+import { newTab } from '../../shared/links.js';
 import { bloomsAt, DAY_MS, drawFlower, drawSeed, GROW_DAYS, KIND_INFO, kindName, KINDS, rarityOdds, sampleVariant, stageFor, type FlowerKind, type Stage, type Variant } from './flowers';
 import {
   actorOf,
@@ -636,7 +637,7 @@ export async function initGardenPage(opts: GardenPageOptions = {}): Promise<void
         const li = el(doc, 'li', { class: href ? 'garden-stats__item garden-stats__item--link' : 'garden-stats__item' });
         const words = [el(doc, 'strong', { class: 'garden-stats__value' }, String(value)), el(doc, 'span', { class: 'garden-stats__label' }, label)];
         if (href) {
-          const a = el(doc, 'a', { class: 'garden-stats__link', href });
+          const a = el(doc, 'a', { class: 'garden-stats__link', href, ...newTab(href) });
           a.append(...words);
           li.append(a);
         } else li.append(...words);

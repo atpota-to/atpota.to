@@ -2,6 +2,7 @@ import { closeSync, openSync, readFileSync, readSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import { Marked, type Tokens } from 'marked';
 import type { Plugin, ViteDevServer } from 'vite';
+import { isOffsite } from '../shared/links.js';
 
 /**
  * Build-time guide rendering (spec section 1, "guide markdown").
@@ -255,7 +256,8 @@ export function renderGuide(markdown: string, options: RenderOptions = {}): Rend
         const url = normaliseUrl(href, base);
         if (!isSafeLink(url)) return inner;
         const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
-        return `<a href="${escapeHtml(url)}"${titleAttr}>${inner}</a>`;
+        const newTab = isOffsite(url) ? ' target="_blank" rel="noopener"' : '';
+        return `<a href="${escapeHtml(url)}"${titleAttr}${newTab}>${inner}</a>`;
       },
       html(token: Tokens.HTML | Tokens.Tag): string {
         // No raw HTML passthrough: show it as text.

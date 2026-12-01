@@ -71,6 +71,7 @@ import {
 import type { KeyValueStore } from '../poe/storage';
 import { burst, cheer } from '../scripts/burst';
 import { el, isBusy, loadMe, mountSignIn, setBusy, SIGNIN_COPY, type Me } from './signin';
+import { newTab } from '../../shared/links.js';
 import { rememberReader } from '../scripts/reader';
 import { focusForTyping } from '../scripts/typing-focus';
 
@@ -544,12 +545,13 @@ export async function mountBlog(opts: BlogOptions = {}): Promise<void> {
         : el(doc, 'span', { class: 'comment__avatar comment__avatar--blank', 'aria-hidden': 'true' }),
     );
     const who = el(doc, 'span', { class: 'comment__who' });
-    who.append(el(doc, 'a', { class: 'comment__name', href: profileUrl(c.author.handle) }, c.author.name));
+    const profile = profileUrl(c.author.handle);
+    who.append(el(doc, 'a', { class: 'comment__name', href: profile, ...newTab(profile) }, c.author.name));
     if (!c.author.handle.startsWith('did:')) who.append(el(doc, 'span', { class: 'comment__handle' }, `@${c.author.handle}`));
     head.append(who);
     const time = el(doc, 'time', { datetime: c.createdAt }, now() - Date.parse(c.createdAt) < 60_000 ? COPY.justNow : DATE_FORMAT.format(Date.parse(c.createdAt)).toLowerCase());
     const href = recordUrl(c.uri);
-    const timeWrap = href ? el(doc, 'a', { class: 'comment__time', href }) : el(doc, 'span', { class: 'comment__time' });
+    const timeWrap = href ? el(doc, 'a', { class: 'comment__time', href, ...newTab(href) }) : el(doc, 'span', { class: 'comment__time' });
     timeWrap.append(time);
     head.append(timeWrap);
     const body = el(doc, 'div', { class: 'comment__body' });
