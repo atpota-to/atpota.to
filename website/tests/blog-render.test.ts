@@ -78,7 +78,7 @@ describe('rich text facets', () => {
       facet(text, 'the whole post', { $type: `${F}link`, uri: 'https://example.com/a' }),
       facet(text, 'whole', { $type: `${F}bold` }, { $type: `${F}italic` }),
     ]);
-    expect(html).toBe('read <a href="https://example.com/a">the <em><strong>whole</strong></em> post</a>');
+    expect(html).toBe('read <a href="https://example.com/a" target="_blank" rel="noopener">the <em><strong>whole</strong></em> post</a>');
   });
 
   it('escapes text and drops links that are not http(s), mailto, #fragment or at://', () => {
@@ -94,13 +94,13 @@ describe('rich text facets', () => {
   it('opens at:// mentions and DIDs through Aturi, and bsky facets on bsky.app', () => {
     const text = 'hi @poe and #atproto';
     const leaflet = renderRichText(text, [facet(text, '@poe', { $type: `${F}didMention`, did: POE_DID })]);
-    expect(leaflet).toContain(`<a href="https://aturi.to/profile/${POE_DID}">@poe</a>`);
+    expect(leaflet).toContain(`<a href="https://aturi.to/profile/${POE_DID}" target="_blank" rel="noopener">@poe</a>`);
     const bsky = renderRichText(text, [
       facet(text, '@poe', { $type: 'app.bsky.richtext.facet#mention', did: POE_DID }),
       facet(text, '#atproto', { $type: 'app.bsky.richtext.facet#tag', tag: 'atproto' }),
     ]);
-    expect(bsky).toContain(`<a href="https://bsky.app/profile/${POE_DID}">@poe</a>`);
-    expect(bsky).toContain('<a href="https://bsky.app/hashtag/atproto">#atproto</a>');
+    expect(bsky).toContain(`<a href="https://bsky.app/profile/${POE_DID}" target="_blank" rel="noopener">@poe</a>`);
+    expect(bsky).toContain('<a href="https://bsky.app/hashtag/atproto" target="_blank" rel="noopener">#atproto</a>');
     expect(aturiUrl(`at://${POE_DID}/site.standard.document/3abc`)).toBe(`https://aturi.to/profile/${POE_DID}/site.standard.document/3abc`);
   });
 
@@ -115,10 +115,30 @@ describe('rich text facets', () => {
     );
     expect(notes.items.map((n) => n.key)).toEqual(['a', 'b']);
     expect(html).toContain('one<sup class="post-fn-ref"><a href="#fn-1"');
-    expect(html).toContain('<a href="https://x.test/">two</a><sup class="post-fn-ref"><a href="#fn-2"');
+    expect(html).toContain('<a href="https://x.test/" target="_blank" rel="noopener">two</a><sup class="post-fn-ref"><a href="#fn-2"');
     expect(html.match(/href="#fn-1"/g)).toHaveLength(2);
     // a second reference to the same note links to it but does not repeat the anchor id
     expect(html.match(/id="fnref-1"/g)).toHaveLength(1);
+  });
+
+  it('opens off-site links in a new tab and keeps atpota.to, #fragment and mailto: links in this one', () => {
+    const text = 'out home www anchor mail';
+    const html = renderRichText(text, [
+      facet(text, 'out', { $type: `${F}link`, uri: 'https://example.com/' }),
+      facet(text, 'home', { $type: `${F}link`, uri: 'https://atpota.to/weather' }),
+      facet(text, 'www', { $type: `${F}link`, uri: 'https://www.atpota.to/blog' }),
+      facet(text, 'anchor', { $type: `${F}link`, uri: '#section' }),
+      facet(text, 'mail', { $type: `${F}link`, uri: 'mailto:hi@atpota.to' }),
+    ]);
+    expect(html).toBe(
+      '<a href="https://example.com/" target="_blank" rel="noopener">out</a> ' +
+        '<a href="https://atpota.to/weather">home</a> ' +
+        '<a href="https://www.atpota.to/blog">www</a> ' +
+        '<a href="#section">anchor</a> ' +
+        '<a href="mailto:hi@atpota.to">mail</a>',
+    );
+    const card = renderBlock(B('website', { src: 'https://atpota.to/blog/issue-1', title: 'issue 1' }), null, ctx());
+    expect(card).toContain('<a class="post-card" href="https://atpota.to/blog/issue-1">');
   });
 
   it('does not put record-chosen ids on the page', () => {
@@ -204,11 +224,11 @@ describe('leaflet blocks', () => {
 
   it('renders website, button and standard.site blocks as links, with fallbacks', () => {
     const site = renderBlock(B('website', { src: 'https://www.example.com/post', title: 'A <post>', description: 'about' }), null, ctx());
-    expect(site).toContain('<a class="post-card" href="https://www.example.com/post">');
+    expect(site).toContain('<a class="post-card" href="https://www.example.com/post" target="_blank" rel="noopener">');
     expect(site).toContain('A &lt;post&gt;');
     expect(site).toContain('<span class="post-card__host">example.com</span>');
     expect(renderBlock(B('website', { src: 'javascript:alert(1)' }), null, ctx())).toBe('');
-    expect(renderBlock(B('button', { url: 'https://x.test', text: 'go' }), null, ctx())).toContain('<a class="btn btn--primary" href="https://x.test/">go</a>');
+    expect(renderBlock(B('button', { url: 'https://x.test', text: 'go' }), null, ctx())).toContain('<a class="btn btn--primary" href="https://x.test/" target="_blank" rel="noopener">go</a>');
     const uri = 'at://did:plc:abc/site.standard.document/3xyz';
     expect(renderBlock(B('standardSitePost', { uri }), null, ctx())).toContain('href="https://aturi.to/profile/did:plc:abc/site.standard.document/3xyz"');
     const c = ctx();
@@ -235,6 +255,7 @@ describe('leaflet blocks', () => {
     const html = renderBlock(B('bskyPost', { postRef: { uri, cid: 'x' } }), null, c);
     expect(html).toContain('<strong>Alice &lt;3</strong> <span>@alice.test</span>');
     expect(html).toContain('<time datetime="2026-10-01T12:00:00.000Z">oct 1, 2026</time>');
+    expect(html).toContain('<a class="post-bsky__link" href="https://bsky.app/profile/alice.test/post/3post" target="_blank" rel="noopener">');
   });
 
   it('sanitises drawing colours and caps shapes to valid point lists', () => {

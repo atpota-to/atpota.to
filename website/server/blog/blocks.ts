@@ -14,7 +14,7 @@
  */
 
 import { blobCid, blobUrl } from './atproto.js';
-import { aturiUrl, displayHost, escapeAttr, escapeHtml, httpUrl, safeColor, textWithBreaks } from './html.js';
+import { aturiUrl, displayHost, escapeAttr, escapeHtml, httpUrl, linkAttrs, safeColor, textWithBreaks } from './html.js';
 import { FootnoteList, renderRichText } from './richtext.js';
 import { altLinksHtml, blueskySubscribeHtml, emailFormHtml, feedLinkHtml, type EmailSignup } from './subscribe.js';
 
@@ -255,7 +255,7 @@ function imageHtml(block: Record<string, unknown>, ctx: BlockContext, extraClass
 function cardHtml(card: LinkCard, extraClass?: string): string {
   const image = card.imageUrl ? `<img class="post-card__image" src="${escapeAttr(card.imageUrl)}" alt="" loading="lazy" decoding="async">` : '';
   return (
-    `<a${cls('post-card', extraClass)} href="${escapeAttr(card.href)}">` +
+    `<a${cls('post-card', extraClass)}${linkAttrs(card.href)}>` +
     `<span class="post-card__body">` +
     (card.kicker ? `<span class="post-card__kicker">${escapeHtml(card.kicker)}</span>` : '') +
     `<span class="post-card__title">${escapeHtml(card.title)}</span>` +
@@ -324,7 +324,7 @@ function bskyHtml(block: Record<string, unknown>, ctx: BlockContext): string {
         .join('')}</div>`
     : '';
   const external = post.external
-    ? `<a class="post-bsky__external" href="${escapeAttr(post.external.href)}">${escapeHtml(post.external.title || displayHost(post.external.href))}<span>${escapeHtml(displayHost(post.external.href))}</span></a>`
+    ? `<a class="post-bsky__external"${linkAttrs(post.external.href)}>${escapeHtml(post.external.title || displayHost(post.external.href))}<span>${escapeHtml(displayHost(post.external.href))}</span></a>`
     : '';
   return (
     `<figure class="post-bsky">` +
@@ -332,7 +332,7 @@ function bskyHtml(block: Record<string, unknown>, ctx: BlockContext): string {
     `<blockquote class="post-bsky__text" cite="${escapeAttr(post.url)}">${renderRichText(post.text, post.facets)}</blockquote>` +
     images +
     external +
-    `<a class="post-bsky__link" href="${escapeAttr(post.url)}">${when}<span class="visually-hidden"> on bluesky</span></a>` +
+    `<a class="post-bsky__link"${linkAttrs(post.url)}>${when}<span class="visually-hidden"> on bluesky</span></a>` +
     `</figure>`
   );
 }
@@ -444,7 +444,7 @@ function signupHtml(ctx: BlockContext): string {
   return (
     `<aside class="post-signup">` +
     `<p class="post-signup__title">get the next issue</p>` +
-    `<p class="post-signup__actions"><a class="btn btn--primary btn--sm" href="${escapeAttr(ctx.links.profile)}">follow on bluesky</a></p>` +
+    `<p class="post-signup__actions"><a class="btn btn--primary btn--sm"${linkAttrs(ctx.links.profile)}>follow on bluesky</a></p>` +
     altLinksHtml([feedLinkHtml(ctx.links.feed, ctx.links.feedUrl)], false) +
     `</aside>`
   );
@@ -502,7 +502,7 @@ export function renderBlock(block: Record<string, unknown>, alignment: string | 
     case `${T}button`: {
       const href = httpUrl(block.url);
       const text = typeof block.text === 'string' ? block.text.trim() : '';
-      return href && text ? `<p${cls('post-button', align)}><a class="btn btn--primary" href="${escapeAttr(href)}">${escapeHtml(text)}</a></p>` : '';
+      return href && text ? `<p${cls('post-button', align)}><a class="btn btn--primary"${linkAttrs(href)}>${escapeHtml(text)}</a></p>` : '';
     }
     case `${T}bskyPost`:
       return bskyHtml(block, ctx);

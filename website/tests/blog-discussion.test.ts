@@ -292,7 +292,8 @@ describe('rendering', () => {
     expect(first.querySelector('.comment__body b')).toBeNull();
     const link = first.querySelector('.comment__body a')!;
     expect(link.getAttribute('href')).toBe('https://example.com/');
-    expect(link.getAttribute('rel')).toBe('ugc nofollow');
+    expect(link.getAttribute('rel')).toBe('ugc nofollow noopener');
+    expect(link.getAttribute('target')).toBe('_blank');
     expect(first.querySelector('.comment__time')!.getAttribute('href')).toBe(`https://aturi.to/profile/${ALICE}/pub.leaflet.comment/3a1`);
     expect(first.querySelector('.comment__handle')!.textContent).toBe('@alice.test');
     expect(first.querySelector('ol.comment-list--replies li .comment__name')!.textContent).toBe('@bob.test');

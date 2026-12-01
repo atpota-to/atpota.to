@@ -514,8 +514,7 @@ export function commentHtml(c: BlogComment, depth = 1): string {
   const badge = c.did === POE_DID ? `<span class="comment__badge">author</span>` : '';
   const record = aturiUrl(c.uri);
   const time = `<time datetime="${escapeAttr(c.createdAt)}">${escapeHtml(formatDate(c.createdAt))}</time>`;
-  // Anchors come only from renderRichText (record text is escaped), so this marks every link.
-  const text = renderRichText(c.text, c.facets).replace(/<a href=/g, '<a rel="ugc nofollow" href=');
+  const text = renderRichText(c.text, c.facets, { rel: ['ugc', 'nofollow'] });
   const children = depth >= MAX_COMMENT_DEPTH ? descendants(c) : c.replies;
   const replies = children.length
     ? `<ol class="comment-list comment-list--replies" role="list">${children.map((r) => (depth >= MAX_COMMENT_DEPTH ? commentHtml({ ...r, replies: [] }, depth) : commentHtml(r, depth + 1))).join('')}</ol>`

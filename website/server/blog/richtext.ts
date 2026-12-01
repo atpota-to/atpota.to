@@ -9,7 +9,7 @@
  * colours (the site's <mark> colour stays readable in both themes).
  */
 
-import { escapeAttr, safeHref, textWithBreaks } from './html.js';
+import { linkAttrs, safeHref, textWithBreaks } from './html.js';
 
 export interface Marks {
   bold?: boolean;
@@ -192,6 +192,8 @@ function wrap(piece: Piece): string {
 export interface RichTextOptions {
   /** Where footnotes are collected; without one they are dropped. */
   footnotes?: FootnoteList;
+  /** rel tokens for every link, e.g. ugc nofollow in comments. */
+  rel?: readonly string[];
 }
 
 /** Renders plaintext + facets to inline HTML. */
@@ -218,7 +220,7 @@ export function renderRichText(text: unknown, facets: unknown, opts: RichTextOpt
       }
       i++;
     }
-    html += href ? `<a href="${escapeAttr(href)}">${inner}</a>${notes}` : inner;
+    html += href ? `<a${linkAttrs(href, opts.rel)}>${inner}</a>${notes}` : inner;
   }
   return html;
 }
