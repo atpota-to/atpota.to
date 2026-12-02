@@ -2127,7 +2127,7 @@ html[data-theme="dark"] .ov-chat__msg[data-hue="2"] .ov-chat__who { color: var(-
 html[data-theme="dark"] .ov-chat__msg[data-hue="4"] .ov-chat__who { color: var(--text-soft); }
 html[data-theme="dark"] .ov-chat__msg[data-hue="5"] .ov-chat__who { color: var(--flesh); }
 
-/* the colour they picked in stream.place chat, made to read on each theme's paper (onscreen.ts readable) */
+/* the colour they picked in stream.place chat, as stream.place shows it (onscreen.ts readable) */
 .ov-chat__msg[data-color] .ov-chat__who { color: var(--ov-who-light); }
 html[data-theme="dark"] .ov-chat__msg[data-color] .ov-chat__who { color: var(--ov-who-dark); }
 
