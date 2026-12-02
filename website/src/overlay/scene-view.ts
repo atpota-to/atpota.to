@@ -16,6 +16,12 @@
  *               (unless frame.words is off, or it would be empty) and a slot for widgets;
  *               under the camera a column slot. layout.ts puts the scene's frame widgets
  *               in those two slots (data-ov-frame-slot) and shrinks them to fit
+ *   second      a second camera (secondHole): its window cut out too, with the same rim,
+ *               and its name tag on the rim. On the screen share over a corner of the
+ *               screen it isn't cut out again (the screen is already), only rimmed. In a
+ *               corner of any other screen, Poe and that corner's widgets stand clear of
+ *               it (body[data-second], overlay.css) and the panel stays narrower than the
+ *               room between the corners
  *   mark        the atpotato wordmark on the panel and the bar, unless showMark is off
  *   clock       the panel with the TID clock (tid.ts ticks it) in place of a countdown, and
  *               a "waiting" line with dots that keep on going
@@ -27,7 +33,7 @@
  */
 
 import { renderClouds } from '../scripts/weather-sky';
-import { countdownText, frameHoles, framePath, type Scene } from './scenes';
+import { clearOf, countdownText, cutoutPath, frameHoles, secondHole, secondPlace, type Cutout, type Scene } from './scenes';
 
 /** How often the countdown ticks. */
 export const TICK_MS = 250;
@@ -64,6 +70,10 @@ export function mountScene(root: HTMLElement, opts: SceneViewOptions = {}): Scen
   const barSub = q('[data-ovsc-bar-sub]');
   const column = q('[data-ov-frame-slot="beside"]');
   const holes = q('[data-ovsc-holes]');
+  const screenHole = q('[data-ovsc-hole="screen"]');
+  const cameraHole = q('[data-ovsc-hole="camera"]');
+  const secondEl = q('[data-ovsc-hole="second"]');
+  const tag = q('[data-ovsc-tag]');
   const clouds = root.querySelector<HTMLElement>('[data-ovsc-clouds]');
   const splash = q('[data-ovsc-splash]');
   const splashLine = q('[data-ovsc-splash-line]');
@@ -97,6 +107,13 @@ export function mountScene(root: HTMLElement, opts: SceneViewOptions = {}): Scen
     el.style.height = `${r.h}px`;
   };
 
+  /** Poe and the corner's widgets step back in: no second camera in a corner. */
+  const clearCorner = () => {
+    doc.body.removeAttribute('data-second');
+    for (const v of ['--ovsc-second-room', '--ovsc-second-down']) doc.body.style.removeProperty(v);
+    root.style.removeProperty('--ovsc-side-room');
+  };
+
   return {
     show(scene) {
       root.hidden = !scene;
@@ -104,6 +121,7 @@ export function mountScene(root: HTMLElement, opts: SceneViewOptions = {}): Scen
       win.clearInterval(lineTimer);
       if (!scene) {
         doc.body.removeAttribute('data-scene');
+        clearCorner();
         return;
       }
       doc.body.dataset.scene = scene.kind;
@@ -127,12 +145,25 @@ export function mountScene(root: HTMLElement, opts: SceneViewOptions = {}): Scen
       const framed = scene.kind === 'screenshare';
       panel.hidden = framed || splashing;
       below.hidden = !framed;
-      holes.hidden = !framed;
       if (!framed) column.hidden = true;
+
+      // the second camera: its window, its rim and its name tag
+      const second = secondHole(scene);
+      const circle = scene.secondCamera.shape === 'circle';
+      secondEl.hidden = !second;
+      if (second) place(secondEl, second.r);
+      secondEl.classList.toggle('is-circle', circle);
+      tag.textContent = scene.secondCamera.label;
+      tag.hidden = !scene.secondCamera.label;
+      const cuts: Cutout[] = second && !second.over ? [{ r: second.r, circle }] : [];
+      holes.hidden = !framed && !second;
+      screenHole.hidden = !framed;
+      cameraHole.hidden = true;
+      clearCorner();
+
       if (framed) {
-        const h = frameHoles(scene.camera, scene.frame.size);
-        back.style.clipPath = `path(evenodd, '${framePath(h, scene.camera.shape)}')`;
-        const [screenHole, cameraHole] = [q('[data-ovsc-hole="screen"]'), q('[data-ovsc-hole="camera"]')];
+        const h = frameHoles(scene.camera, scene.frame.size, scene.secondCamera);
+        back.style.clipPath = `path(evenodd, '${cutoutPath([{ r: h.screen }, ...(h.camera ? [{ r: h.camera, circle: scene.camera.shape === 'circle' }] : []), ...cuts])}')`;
         place(screenHole, h.screen);
         cameraHole.hidden = !h.camera;
         if (h.camera) place(cameraHole, h.camera);
@@ -148,7 +179,15 @@ export function mountScene(root: HTMLElement, opts: SceneViewOptions = {}): Scen
         root.dataset.camera = scene.camera.side;
         root.dataset.size = scene.frame.size;
       } else {
-        back.style.clipPath = '';
+        back.style.clipPath = cuts.length ? `path(evenodd, '${cutoutPath(cuts)}')` : '';
+        if (second) {
+          // in a corner: Poe and the widgets there stand beside it or under it, and the
+          // panel in the middle keeps clear of it
+          doc.body.dataset.second = secondPlace(scene.kind, scene.secondCamera.place);
+          doc.body.style.setProperty('--ovsc-second-room', `${clearOf(second.r.w)}px`);
+          doc.body.style.setProperty('--ovsc-second-down', `${clearOf(second.r.h)}px`);
+          root.style.setProperty('--ovsc-side-room', `${clearOf(second.r.w)}px`);
+        }
         title.textContent = scene.title;
         sub.textContent = scene.subtitle;
         sub.hidden = !scene.subtitle;

@@ -25,6 +25,11 @@
  * grass, soil with sprouts, or none. The atpotato wordmark on the panel and the screen
  * share's bar can be left off (showMark).
  *
+ * Any screen can have a second camera (secondCamera): one more window cut out of it, for
+ * a dog cam, a hands cam, a second angle, with a name tag on its rim if it has one. On
+ * most screens it goes in a corner of the canvas; on the screen share under the camera,
+ * under the screen, or over a corner of the screen (secondHole says where).
+ *
  * Every scene sits under the rest of the overlay: Poe (unless showPoe is off), its chat,
  * and the weather widgets when showWidgets is on. Like config.ts, the same shape comes
  * from the record (fromSceneRecord checks every field), from the URL (readSceneParams, for
@@ -49,6 +54,34 @@ export type ScreenSize = (typeof SCREEN_SIZES)[number];
 /** Where a widget goes on the screen share's frame: under the screen, or in the column under the camera. */
 export const FRAME_PLACES = ['below', 'beside'] as const;
 export type FramePlace = (typeof FRAME_PLACES)[number];
+
+/**
+ * Where a second camera goes: a corner (of the canvas, or on the screen share of the screen
+ * itself, over the screen capture), or on the screen share under the camera (column) or
+ * under the screen (below).
+ */
+export const SECOND_PLACES = ['none', 'top-left', 'top-right', 'bottom-left', 'bottom-right', 'column', 'below'] as const;
+export type SecondPlace = (typeof SECOND_PLACES)[number];
+export const CORNERS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const;
+export type Corner = (typeof CORNERS)[number];
+export const SECOND_SIZES = ['small', 'medium', 'big'] as const;
+export type SecondSize = (typeof SECOND_SIZES)[number];
+
+export interface SecondCamera {
+  place: SecondPlace;
+  shape: CameraShape;
+  size: SecondSize;
+  /** Its name tag ("dog cam"), or none. */
+  label: string;
+}
+
+export const LABEL_MAX = 24;
+/** No second camera; when one is turned on, a small 16:9 window, as most webcams are. */
+export const SECOND_OFF: SecondCamera = { place: 'none', shape: 'wide', size: 'small', label: '' };
+
+export function isCorner(v: unknown): v is Corner {
+  return typeof v === 'string' && (CORNERS as readonly string[]).includes(v);
+}
 
 export interface FrameWidget {
   kind: WidgetKind;
@@ -85,6 +118,8 @@ export interface Scene {
   showMark: boolean;
   /** The rest of the screen share's frame. */
   frame: Frame;
+  /** One more window: a dog cam, say. */
+  secondCamera: SecondCamera;
 }
 
 export const SCENE_NAMES: Record<SceneKind, string> = {
@@ -115,6 +150,7 @@ const base = {
   camera: { side: 'right' as CameraSide, shape: 'rounded' as CameraShape },
   showMark: true,
   frame: FRAME_DEFAULT,
+  secondCamera: SECOND_OFF,
 };
 
 export const SCENE_DEFAULTS: Record<SceneKind, Scene> = {
@@ -158,7 +194,7 @@ export function copyFrame(f: Frame): Frame {
 }
 
 export function copyScene(s: Scene): Scene {
-  return { ...s, countdown: { ...s.countdown }, links: [...s.links], camera: { ...s.camera }, frame: copyFrame(s.frame) };
+  return { ...s, countdown: { ...s.countdown }, links: [...s.links], camera: { ...s.camera }, frame: copyFrame(s.frame), secondCamera: { ...s.secondCamera } };
 }
 
 const obj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -209,6 +245,16 @@ function cleanFrame(v: unknown, d: Frame): Frame {
   };
 }
 
+function cleanSecond(v: unknown): SecondCamera {
+  if (!obj(v)) return { ...SECOND_OFF };
+  return {
+    place: (SECOND_PLACES as readonly string[]).includes(v.place as string) ? (v.place as SecondPlace) : SECOND_OFF.place,
+    shape: v.shape === 'rounded' || v.shape === 'circle' || v.shape === 'wide' ? v.shape : SECOND_OFF.shape,
+    size: (SECOND_SIZES as readonly string[]).includes(v.size as string) ? (v.size as SecondSize) : SECOND_OFF.size,
+    label: cleanText(v.label, LABEL_MAX) ?? '',
+  };
+}
+
 /** A scene record's value: what checks out, and its kind's defaults for the rest (`hint`'s, when it names no kind). */
 export function fromSceneRecord(hint: SceneKind, value: unknown): Scene {
   const kind = obj(value) && isSceneKind(value.kind) ? value.kind : hint;
@@ -232,6 +278,7 @@ export function fromSceneRecord(hint: SceneKind, value: unknown): Scene {
     },
     showMark: typeof value.showMark === 'boolean' ? value.showMark : d.showMark,
     frame: cleanFrame(value.frame, d.frame),
+    secondCamera: cleanSecond(value.secondCamera),
   };
 }
 
@@ -254,6 +301,7 @@ export function toSceneRecord(s: Scene, createdAt: string, now: Date): Record<st
     camera: { ...s.camera },
     showMark: s.showMark,
     frame: { size: s.frame.size, words: s.frame.words, widgets: cleanFrameWidgets(s.frame.widgets) },
+    secondCamera: cleanSecond(s.secondCamera),
     createdAt,
     updatedAt: now.toISOString(),
   };
@@ -305,6 +353,11 @@ export function readSceneParams(search: string): { id: string | null; kind: Scen
   }
   if (off(q.get('mk'))) o.showMark = false;
   else if (on(q.get('mk'))) o.showMark = true;
+  const c2 = q.get('c2');
+  if (c2 !== null) {
+    const [place, shape, size] = c2.split(':');
+    o.secondCamera = cleanSecond({ place, shape, size, label: q.get('c2t') ?? '' });
+  }
   const [fz, fb, fw] = [q.get('fz'), q.get('fb'), q.get('fw')];
   if (fz !== null || fb !== null || fw !== null) {
     const d = SCENE_DEFAULTS[kind].frame;
@@ -319,6 +372,8 @@ export function sceneSearch(s: Scene, id: string = s.kind): string {
   if (s.kind === 'starting') q.set('cd', s.countdown.mode === 'timer' ? `timer:${s.countdown.minutes}` : s.countdown.mode === 'clock' && s.countdown.at ? `clock:${s.countdown.at}` : 'none');
   if (s.kind === 'ending') q.set('sl', s.links.join('|'));
   if (s.kind !== 'loading') q.set('mk', s.showMark ? 'on' : 'off');
+  q.set('c2', `${s.secondCamera.place}:${s.secondCamera.shape}:${s.secondCamera.size}`);
+  if (s.secondCamera.label) q.set('c2t', s.secondCamera.label);
   if (s.kind === 'screenshare') {
     q.set('cam', `${s.camera.side}:${s.camera.shape}`);
     q.set('fz', s.frame.size);
@@ -372,6 +427,30 @@ export const SCREENS: Record<ScreenSize, { w: number; h: number }> = {
 };
 /** A square or round camera's widest, so a smaller screen doesn't make it huge. */
 const CAMERA_MAX = 440;
+/** A second camera's width at each size: 16:9 when it's wide, else square. */
+export const SECOND_WIDTHS: Record<SecondSize, { wide: number; square: number }> = {
+  small: { wide: 320, square: 200 },
+  medium: { wide: 400, square: 260 },
+  big: { wide: 480, square: 320 },
+};
+/** From the screen's edge to a second camera over its corner: its rim, and the gap. */
+const OVER_INSET = RIM + FRAME_GAP;
+
+/** A second camera's box at its size, as big as it fits in `maxW` × `maxH`. */
+function secondBox(c: SecondCamera, maxW = Infinity, maxH = Infinity): { w: number; h: number } {
+  const ratio = c.shape === 'wide' ? 9 / 16 : 1;
+  const w = Math.min(c.shape === 'wide' ? SECOND_WIDTHS[c.size].wide : SECOND_WIDTHS[c.size].square, Math.floor(maxW), Math.floor(maxH / ratio));
+  return { w, h: Math.round(w * ratio) };
+}
+
+/** A box in `corner` of `area`, `inset` in from its edges. */
+function inCorner(corner: Corner, box: { w: number; h: number }, area: Rect, inset: number): Rect {
+  return {
+    x: corner.endsWith('left') ? area.x + inset : area.x + area.w - inset - box.w,
+    y: corner.startsWith('top') ? area.y + inset : area.y + area.h - inset - box.h,
+    ...box,
+  };
+}
 
 /**
  * Where the screen share's windows are on the 1920x1080 canvas, so the screen capture and
@@ -382,8 +461,17 @@ const CAMERA_MAX = 440;
  * edge to edge with the screen's rim; `column` the room under the camera (the widgets
  * there, and Poe), edge to edge with the camera's rim. Rims, tiles and the canvas's edge
  * all stand FRAME_GAP (or EDGE) apart.
+ *
+ * A second camera (`second`) under the camera stands at the top of the column, in the
+ * middle of it and no wider than it, and the column starts under it; under the screen it
+ * stands at the end of the room on the camera's side, as tall as the room at most, and the
+ * room ends short of it; in a corner it sits over the screen itself, OVER_INSET in.
  */
-export function frameHoles(camera: Scene['camera'], size: ScreenSize = 'big'): { screen: Rect; camera: Rect | null; below: Rect; column: Rect } {
+export function frameHoles(
+  camera: Scene['camera'],
+  size: ScreenSize = 'big',
+  second: SecondCamera = SECOND_OFF,
+): { screen: Rect; camera: Rect | null; below: Rect; column: Rect; second: Rect | null } {
   const left = camera.side === 'left';
   const s = SCREENS[size];
   const screen = { x: left ? CANVAS.w - MARGIN - s.w : MARGIN, y: MARGIN, ...s };
@@ -395,21 +483,67 @@ export function frameHoles(camera: Scene['camera'], size: ScreenSize = 'big'): {
   // the tiles line up with the rims' outer edges, FRAME_GAP under them
   const belowY = screen.y + screen.h + RIM + FRAME_GAP;
   const columnY = cam ? cam.y + cam.h + RIM + FRAME_GAP : EDGE;
-  return {
-    screen,
-    camera: cam,
-    below: { x: screen.x - RIM, y: belowY, w: screen.w + 2 * RIM, h: CANVAS.h - belowY - EDGE },
-    column: { x: (cam ? cam.x : columnX) - RIM, y: columnY, w: (cam ? cam.w : columnW) + 2 * RIM, h: CANVAS.h - columnY - EDGE },
-  };
+  let below = { x: screen.x - RIM, y: belowY, w: screen.w + 2 * RIM, h: CANVAS.h - belowY - EDGE };
+  let column = { x: (cam ? cam.x : columnX) - RIM, y: columnY, w: (cam ? cam.w : columnW) + 2 * RIM, h: CANVAS.h - columnY - EDGE };
+  let extra: Rect | null = null;
+  if (second.place === 'column') {
+    const room = column.w - 2 * RIM;
+    const box = secondBox(second, room);
+    extra = { x: column.x + RIM + Math.round((room - box.w) / 2), y: column.y + RIM, ...box };
+    const top = extra.y + extra.h + RIM + FRAME_GAP;
+    column = { ...column, y: top, h: CANVAS.h - top - EDGE };
+  } else if (second.place === 'below') {
+    // at the end beside the column, so the cameras are together
+    const box = secondBox(second, below.w - 2 * RIM, below.h - 2 * RIM);
+    extra = { x: left ? below.x + RIM : below.x + below.w - RIM - box.w, y: below.y + Math.round((below.h - box.h) / 2), ...box };
+    const taken = box.w + 2 * RIM + FRAME_GAP;
+    below = { ...below, x: left ? below.x + taken : below.x, w: below.w - taken };
+  } else if (isCorner(second.place)) extra = inCorner(second.place, secondBox(second), screen, OVER_INSET);
+  return { screen, camera: cam, below, column, second: extra };
+}
+
+/** Where a second camera really goes on a screen of `kind`: the places round the screen are the screen share's, so elsewhere they're the corner they're nearest. */
+export function secondPlace(kind: SceneKind, place: SecondPlace): SecondPlace {
+  if (kind === 'screenshare' || place === 'none' || isCorner(place)) return place;
+  return place === 'column' ? 'top-right' : 'bottom-right';
+}
+
+/**
+ * A scene's second camera on the canvas, or null when it has none: on the screen share
+ * where frameHoles puts it (`over` when that's over the screen, so it goes above the
+ * screen capture in OBS and isn't cut out of the frame again); on any other screen in its
+ * corner, MARGIN in from the canvas's edges.
+ */
+export function secondHole(s: Scene): { r: Rect; over: boolean } | null {
+  const place = secondPlace(s.kind, s.secondCamera.place);
+  if (place === 'none') return null;
+  if (s.kind === 'screenshare') {
+    const r = frameHoles(s.camera, s.frame.size, s.secondCamera).second;
+    return r && { r, over: isCorner(place) };
+  }
+  return isCorner(place) ? { r: inCorner(place, secondBox(s.secondCamera), { x: 0, y: 0, ...CANVAS }, MARGIN), over: false } : null;
+}
+
+/** From the canvas's side (or top or bottom) edge to the first pixel clear of a window `length` long in its corner: Poe and the corner's widgets stand there. */
+export function clearOf(length: number): number {
+  return MARGIN + length + RIM + FRAME_GAP;
+}
+
+export interface Cutout {
+  r: Rect;
+  circle?: boolean;
+}
+
+/** The canvas with `cuts` cut out of it, as an even-odd SVG path for clip-path. */
+export function cutoutPath(cuts: readonly Cutout[], radius = 28): string {
+  const rounded = (r: Rect, rr: number) =>
+    `M${r.x + rr},${r.y}H${r.x + r.w - rr}A${rr},${rr} 0 0 1 ${r.x + r.w},${r.y + rr}V${r.y + r.h - rr}A${rr},${rr} 0 0 1 ${r.x + r.w - rr},${r.y + r.h}H${r.x + rr}A${rr},${rr} 0 0 1 ${r.x},${r.y + r.h - rr}V${r.y + rr}A${rr},${rr} 0 0 1 ${r.x + rr},${r.y}Z`;
+  return `M0,0H${CANVAS.w}V${CANVAS.h}H0Z${cuts.map((c) => rounded(c.r, c.circle ? c.r.w / 2 : radius)).join('')}`;
 }
 
 /** The frame with its windows cut out, as an even-odd SVG path for clip-path. */
 export function framePath(holes: { screen: Rect; camera: Rect | null }, shape: CameraShape, radius = 28): string {
-  const rounded = (r: Rect, rr: number) =>
-    `M${r.x + rr},${r.y}H${r.x + r.w - rr}A${rr},${rr} 0 0 1 ${r.x + r.w},${r.y + rr}V${r.y + r.h - rr}A${rr},${rr} 0 0 1 ${r.x + r.w - rr},${r.y + r.h}H${r.x + rr}A${rr},${rr} 0 0 1 ${r.x},${r.y + r.h - rr}V${r.y + rr}A${rr},${rr} 0 0 1 ${r.x + rr},${r.y}Z`;
-  let d = `M0,0H${CANVAS.w}V${CANVAS.h}H0Z${rounded(holes.screen, radius)}`;
-  if (holes.camera) d += rounded(holes.camera, shape === 'circle' ? holes.camera.w / 2 : radius);
-  return d;
+  return cutoutPath([{ r: holes.screen }, ...(holes.camera ? [{ r: holes.camera, circle: shape === 'circle' }] : [])], radius);
 }
 
 /** The countdown's words: "4:59", "1:02:03", or "" once it's done. */

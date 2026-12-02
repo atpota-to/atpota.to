@@ -179,6 +179,13 @@ stars and tonight's moon; garden: a warm butter sky; butter: a turning sunburst)
 about page's scalloped strip; soil with sprouts; or none), and whether Poe (with its chat)
 and the weather widgets come along.
 
+Any screen can also have a **second camera**: one more window cut out of it, for a dog
+cam, your hands or a second angle, with a name tag on its rim if you give it one. It's
+wide, a rounded square or a circle, in three sizes. On most screens it sits in a corner
+(Poe stands beside it if it's in Poe's corner); on the screen share it goes under the
+camera, under the screen at the camera's end, or over a corner of the screen itself, on
+top of the screen capture. The setup page lists its spot with the others for OBS.
+
 Settings in the URL override the saved ones, for that browser source only (the setup
 page's preview passes its whole draft this way):
 

@@ -12,7 +12,7 @@
 
 import { MASCOT_URLS } from '../scripts/mascot';
 import { SLOTS, WIDGET_GROUPS, type OverlayConfig, type WidgetKind } from './config';
-import { SCENE_NAMES, type Scene } from './scenes';
+import { CANVAS, SCENE_NAMES, secondHole, type Scene } from './scenes';
 
 /** A word for each widget, for the sketch. */
 export const WIDGET_SHORT: Record<WidgetKind, string> = {
@@ -82,6 +82,17 @@ export function screenSketch(doc: Document, s: Scene): HTMLElement {
   } else {
     box.append(el(doc, 'span', { class: 'ovs-sketch__title' }, s.title || (s.kind === 'loading' ? 'anisota' : SCENE_NAMES[s.kind])));
     if (s.kind === 'clock') box.append(el(doc, 'span', { class: 'ovs-sketch__tid' }, '3m2tidclock22'));
+  }
+  // a second camera, just where it is on the canvas
+  const second = secondHole(s);
+  if (second) {
+    const cam = el(doc, 'span', { class: `ovs-sketch__second${s.secondCamera.shape === 'circle' ? ' is-circle' : ''}` });
+    const pct = (n: number, of: number) => `${Math.round((n / of) * 1000) / 10}%`;
+    cam.style.left = pct(second.r.x, CANVAS.w);
+    cam.style.top = pct(second.r.y, CANVAS.h);
+    cam.style.width = pct(second.r.w, CANVAS.w);
+    cam.style.height = pct(second.r.h, CANVAS.h);
+    box.append(cam);
   }
   return box;
 }

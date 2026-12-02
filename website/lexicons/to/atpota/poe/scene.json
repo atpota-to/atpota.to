@@ -25,31 +25,8 @@
             "description": "Where to find the streamer, on the end screen (\"bsky.app/profile/dame.is\").",
             "items": { "type": "string", "maxLength": 300, "maxGraphemes": 60 }
           },
-          "frame": {
-      "type": "object",
-      "description": "The rest of the screen share's frame: how big the screen is, whether the bar with the title shows under it, and which widgets go round it. Without it, a big screen, the bar, and the weather badge under the camera.",
-      "properties": {
-        "size": { "type": "string", "knownValues": ["big", "medium", "small"], "description": "The screen's size on the 1920x1080 canvas: 1440x810, 1280x720 or 1120x630." },
-        "words": { "type": "boolean", "description": "Whether the bar with the title and the line under it shows under the screen." },
-        "widgets": {
-          "type": "array",
-          "maxLength": 16,
-          "description": "The overlay's widgets on the frame, each once, each a tile that fills its place.",
-          "items": { "type": "ref", "ref": "#frameWidget" }
-        }
-      }
-    },
-    "frameWidget": {
-      "type": "object",
-      "required": ["kind", "place"],
-      "properties": {
-        "kind": { "type": "string", "knownValues": ["card", "strip", "badge", "apps", "forecast", "pulse", "moon", "mark", "loader", "tid", "flushes", "status", "music", "chat"], "description": "Which widget, as in to.atpota.poe.overlay." },
-        "place": { "type": "string", "knownValues": ["below", "beside"], "description": "Under the screen, or in the column beside it, under the camera." },
-        "scale": { "type": "integer", "minimum": 50, "maximum": 100, "description": "How much of its tile on the frame it fills, in percent: 100 fills it." },
-        "style": { "type": "string", "maxLength": 32, "description": "How it looks, for a widget with styles, as in to.atpota.poe.overlay." }
-      }
-    },
-    "camera": { "type": "ref", "ref": "#camera" },
+          "camera": { "type": "ref", "ref": "#camera" },
+          "secondCamera": { "type": "ref", "ref": "#secondCamera" },
           "showMark": { "type": "boolean", "description": "Whether the atpotato wordmark shows beside the words (on the panel, and in the screen share's bar). Without it, true." },
           "frame": { "type": "ref", "ref": "#frame" },
           "createdAt": { "type": "string", "format": "datetime" },
@@ -74,6 +51,41 @@
       "properties": {
         "side": { "type": "string", "knownValues": ["right", "left", "none"] },
         "shape": { "type": "string", "knownValues": ["rounded", "circle", "wide"] }
+      }
+    },
+    "secondCamera": {
+      "type": "object",
+      "description": "One more window cut out of the screen, for another video under the overlay in OBS (a dog cam, a hands cam, a second angle). Any screen can have one. Without it, none.",
+      "required": ["place"],
+      "properties": {
+        "place": { "type": "string", "knownValues": ["none", "top-left", "top-right", "bottom-left", "bottom-right", "column", "below"], "description": "Where it goes. A corner is the canvas's on most screens, and on the screen share the screen's own (the window sits over the screen capture). column (under the camera) and below (under the screen, at the camera's end) are the screen share's; on another screen they're its top right and bottom right corners." },
+        "shape": { "type": "string", "knownValues": ["wide", "rounded", "circle"], "description": "16:9, a rounded square, or a circle. Without it, wide." },
+        "size": { "type": "string", "knownValues": ["small", "medium", "big"], "description": "320, 400 or 480 pixels wide when wide; 200, 260 or 320 square. Smaller where there's less room (under the screen, under the camera). Without it, small." },
+        "label": { "type": "string", "maxLength": 240, "maxGraphemes": 24, "description": "A name tag on its rim (\"dog cam\"). Empty for none." }
+      }
+    },
+    "frame": {
+      "type": "object",
+      "description": "The rest of the screen share's frame: how big the screen is, whether the bar with the title shows under it, and which widgets go round it. Without it, a big screen, the bar, and the weather badge under the camera.",
+      "properties": {
+        "size": { "type": "string", "knownValues": ["big", "medium", "small"], "description": "The screen's size on the 1920x1080 canvas: 1440x810, 1280x720 or 1120x630." },
+        "words": { "type": "boolean", "description": "Whether the bar with the title and the line under it shows under the screen." },
+        "widgets": {
+          "type": "array",
+          "maxLength": 16,
+          "description": "The overlay's widgets on the frame, each once, each a tile that fills its place.",
+          "items": { "type": "ref", "ref": "#frameWidget" }
+        }
+      }
+    },
+    "frameWidget": {
+      "type": "object",
+      "required": ["kind", "place"],
+      "properties": {
+        "kind": { "type": "string", "knownValues": ["card", "strip", "badge", "apps", "forecast", "pulse", "moon", "mark", "loader", "tid", "flushes", "status", "music", "chat"], "description": "Which widget, as in to.atpota.poe.overlay." },
+        "place": { "type": "string", "knownValues": ["below", "beside"], "description": "Under the screen, or in the column beside it, under the camera." },
+        "scale": { "type": "integer", "minimum": 50, "maximum": 100, "description": "How much of its tile on the frame it fills, in percent: 100 fills it." },
+        "style": { "type": "string", "maxLength": 32, "description": "How it looks, for a widget with styles, as in to.atpota.poe.overlay." }
       }
     }
   }

@@ -1,8 +1,9 @@
 /**
  * The setup page's screen editor (overlay/setup.html, data-ovs-scenes): one form for the
  * screen the studio opened (setup.ts, from its card), a preview of the overlay with that
- * screen, its URL, and for a screen share where its windows are, so the screen capture and
- * camera can go exactly under them in OBS, and the widgets on its frame (buildFrameRows). A change is saved to to.atpota.poe.scene/<id>
+ * screen, its URL, and where its windows are (a screen share's, and any screen's second
+ * camera), so the screen capture and cameras can go exactly under them in OBS, and the
+ * widgets on a screen share's frame (buildFrameRows). A change is saved to to.atpota.poe.scene/<id>
  * SCENE_SAVE_DELAY_MS after the last one, the same way a layout is.
  *
  * The screens are the ones everyone starts with (starting, brb, ending, screenshare,
@@ -12,7 +13,36 @@
 
 import { styleFor, WIDGET_GROUPS, WIDGET_HINTS, WIDGET_KINDS, WIDGET_NAMES, WIDGET_STYLES, type OverlayConfig, type WidgetKind } from './config';
 import { toSearch } from './params';
-import { cleanFrameWidgets, cleanText, copyScene, frameHoles, GROUNDS, isSceneKind, LINK_MAX, MAX_LINKS, MAX_SCREENS, NAME_MAX, SCENE_DEFAULTS, SCENE_KINDS, SCENE_NAMES, sceneSearch, SCREEN_SIZES, type FramePlace, type Ground, type Scene, type ScreenSize } from './scenes';
+import {
+  cleanFrameWidgets,
+  cleanText,
+  copyScene,
+  CORNERS,
+  frameHoles,
+  GROUNDS,
+  isSceneKind,
+  LABEL_MAX,
+  LINK_MAX,
+  MAX_LINKS,
+  MAX_SCREENS,
+  NAME_MAX,
+  SCENE_DEFAULTS,
+  SCENE_KINDS,
+  SCENE_NAMES,
+  sceneSearch,
+  SCREEN_SIZES,
+  SECOND_PLACES,
+  SECOND_SIZES,
+  secondHole,
+  secondPlace,
+  type Corner,
+  type FramePlace,
+  type Ground,
+  type Scene,
+  type ScreenSize,
+  type SecondPlace,
+  type SecondSize,
+} from './scenes';
 import type { SavedScreen } from './store';
 
 export const SCENE_SAVE_DELAY_MS = 1200;
@@ -93,6 +123,19 @@ export function reflectFrame(form: HTMLFormElement, s: Scene): void {
   if (count) count.textContent = s.frame.widgets.length ? `${s.frame.widgets.length} on` : '';
 }
 
+const CORNER_WORDS: Record<Corner, string> = { 'top-left': 'top left', 'top-right': 'top right', 'bottom-left': 'bottom left', 'bottom-right': 'bottom right' };
+
+/** The second camera's corners as this screen has them: the canvas's, or on the screen share the screen's own. */
+export function cornerWords(kind: Scene['kind'], corner: Corner): string {
+  return kind === 'screenshare' ? `over the screen, ${CORNER_WORDS[corner]}` : `${CORNER_WORDS[corner]} corner`;
+}
+
+/** Says on the second camera's heading whether it's on. */
+export function reflectSecond(form: HTMLFormElement, s: Scene): void {
+  const on = form.ownerDocument.querySelector<HTMLElement>('[data-ovs-second-on]');
+  if (on) on.textContent = secondPlace(s.kind, s.secondCamera.place) === 'none' ? '' : 'on';
+}
+
 /** A datetime-local value ("2026-10-22T18:30") for an ISO time, in this device's zone. */
 export function localInput(iso: string | null): string {
   if (!iso) return '';
@@ -132,6 +175,13 @@ export function sceneFrom(form: HTMLFormElement, was: Scene): Scene {
       .filter(Boolean)
       .slice(0, MAX_LINKS);
   }
+  const second = { place: text('secondPlace'), shape: text('secondShape'), size: text('secondSize') };
+  s.secondCamera = {
+    place: (SECOND_PLACES as readonly string[]).includes(second.place) ? (second.place as SecondPlace) : 'none',
+    shape: second.shape === 'rounded' || second.shape === 'circle' ? second.shape : 'wide',
+    size: (SECOND_SIZES as readonly string[]).includes(second.size) ? (second.size as SecondSize) : 'small',
+    label: cleanText(text('secondLabel'), LABEL_MAX) ?? '',
+  };
   if (s.kind === 'screenshare') {
     const side = text('camSide');
     const shape = text('camShape');
@@ -185,14 +235,36 @@ export function fillSceneForm(form: HTMLFormElement, s: Scene): void {
   field('links').value = s.links.join('\n');
   radio('camSide', s.camera.side);
   radio('camShape', s.camera.shape);
+  const place = field('secondPlace') as HTMLSelectElement;
+  for (const corner of CORNERS) {
+    const option = place.querySelector<HTMLOptionElement>(`option[value="${corner}"]`);
+    if (option) option.textContent = cornerWords(s.kind, corner);
+  }
+  place.value = secondPlace(s.kind, s.secondCamera.place);
+  radio('secondShape', s.secondCamera.shape);
+  radio('secondSize', s.secondCamera.size);
+  field('secondLabel').value = s.secondCamera.label;
+  reflectSecond(form, s);
   for (const el of form.ownerDocument.querySelectorAll<HTMLElement>('[data-ovs-scenes] [data-ovs-for]')) el.hidden = !(el.dataset.ovsFor ?? '').split(' ').includes(s.kind);
+  // not every browser leaves a hidden option out of the list: it can't be picked either way
+  for (const option of place.options) option.disabled = option.hidden;
 }
 
-/** "screen capture: x 40, y 40, 1440 × 810", and the camera's, for the screen share. */
+/** "screen capture: x 40, y 40, 1440 × 810", the camera's and a second camera's: every window the screen has. */
 export function holeLines(s: Scene): string[] {
-  const h = frameHoles(s.camera, s.frame.size);
-  const line = (name: string, r: { x: number; y: number; w: number; h: number }) => `${name}: x ${r.x}, y ${r.y}, ${r.w} × ${r.h}`;
-  return [line('screen capture', h.screen), ...(h.camera ? [line(`camera${s.camera.shape === 'circle' ? ' (it shows as a circle)' : ''}`, h.camera)] : [])];
+  const line = (name: string, notes: string[], r: { x: number; y: number; w: number; h: number }) => `${name}${notes.length ? ` (${notes.join(', ')})` : ''}: x ${r.x}, y ${r.y}, ${r.w} × ${r.h}`;
+  const out: string[] = [];
+  if (s.kind === 'screenshare') {
+    const h = frameHoles(s.camera, s.frame.size, s.secondCamera);
+    out.push(line('screen capture', [], h.screen));
+    if (h.camera) out.push(line('camera', s.camera.shape === 'circle' ? ['it shows as a circle'] : [], h.camera));
+  }
+  const second = secondHole(s);
+  if (second) {
+    const notes = [...(second.over ? ['above your screen capture'] : []), ...(s.secondCamera.shape === 'circle' ? ['it shows as a circle'] : [])];
+    out.push(line(s.secondCamera.label || 'second camera', notes, second.r));
+  }
+  return out;
 }
 
 export interface ScreenEntry {
@@ -261,6 +333,7 @@ export function mountScreenEditor(root: HTMLElement, opts: ScreenEditorOptions):
   const saved = q<HTMLElement>('[data-ovs-scene-saved]');
   const status = q<HTMLElement>('[data-ovs-scene-status]');
   const holes = q<HTMLElement>('[data-ovs-holes]');
+  const holesBox = q<HTMLElement>('[data-ovs-holes-box]');
   const heading = q<HTMLElement>('[data-ovs-screen-heading]');
   const removeButton = q<HTMLButtonElement>('[data-ovs-scene-remove]');
 
@@ -276,8 +349,10 @@ export function mountScreenEditor(root: HTMLElement, opts: ScreenEditorOptions):
     heading.textContent = s.name;
     url.value = screenUrl(location.origin, opts.streamer, e.id);
     open.href = url.value;
+    const lines = holeLines(s);
+    holesBox.hidden = !lines.length;
     holes.replaceChildren(
-      ...holeLines(s).map((line) => {
+      ...lines.map((line) => {
         const li = doc.createElement('li');
         li.textContent = line;
         return li;
@@ -315,6 +390,7 @@ export function mountScreenEditor(root: HTMLElement, opts: ScreenEditorOptions):
     if (!entry) return;
     entry.scene = sceneFrom(form, entry.scene);
     reflectFrame(form, entry.scene);
+    reflectSecond(form, entry.scene);
     show();
     opts.changed?.(entry);
     win.clearTimeout(saveTimer);

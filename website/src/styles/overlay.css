@@ -1274,7 +1274,8 @@ body[data-side="left"] .ov-bubble {
   justify-items: center;
   gap: 18px;
   width: max-content;
-  max-width: 1300px;
+  /* narrower than the room between a second camera in a corner and the other side */
+  max-width: min(1300px, 100% - 2 * var(--ovsc-side-room, 0px));
   padding: 56px 88px 60px;
   border-radius: 56px;
   background: var(--paper);
@@ -1361,6 +1362,49 @@ body[data-side="left"] .ov-bubble {
 
 .ovsc__hole.is-circle {
   border-radius: 50%;
+}
+
+/* the second camera's name tag ("dog cam"), across the middle of its bottom rim */
+.ovsc__tag {
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  max-width: calc(100% + 40px);
+  padding: 5px 16px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--text);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(35, 26, 15, 0.2);
+  transform: translate(-50%, 50%);
+}
+
+/* A second camera in a corner of a screen that isn't the screen share (scene-view.ts sets
+   body[data-second] to its corner, and how far from the edge it ends): Poe stands beside it
+   when it's in Poe's corner, and that corner's widgets stand clear of it, under or over it. */
+body[data-side="right"][data-second="bottom-right"] .ov-poe {
+  right: var(--ovsc-second-room);
+}
+
+body[data-side="left"][data-second="bottom-left"] .ov-poe {
+  left: var(--ovsc-second-room);
+}
+
+body[data-second="top-left"] .ov-slot--top-left,
+body[data-second="top-right"] .ov-slot--top-right {
+  top: var(--ovsc-second-down);
+}
+
+body[data-second="bottom-left"] .ov-slot--bottom-left,
+body[data-second="bottom-right"] .ov-slot--bottom-right,
+body[data-poe="on"][data-side="left"][data-second="bottom-left"] .ov-slot--bottom-left,
+body[data-poe="on"][data-side="right"][data-second="bottom-right"] .ov-slot--bottom-right {
+  bottom: var(--ovsc-second-down);
 }
 
 /* the room under the screen: the bar (when it shows) takes what the widgets leave */
@@ -1610,11 +1654,13 @@ html[data-theme="dark"] .ov-anisota {
 
 /* ---------- the loading screen: Anisota's splash ---------- */
 
-.ovsc[data-kind="loading"] {
+/* black, as a backdrop with nothing on it, so a second camera's window cuts out of it too */
+.ovsc[data-kind="loading"] .ovsc__back {
   background: #000000;
 }
 
-.ovsc[data-kind="loading"] .ovsc__back {
+/* (after the rules that show the sun, stars and grounds, so it wins over them) */
+.ovsc[data-kind="loading"] .ovsc__back > * {
   display: none;
 }
 

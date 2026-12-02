@@ -336,6 +336,40 @@
                             </fieldset>
                         </details>
 
+                        <details class="ovs-group">
+                            <summary>a second camera <span class="ovs-group__count" data-ovs-second-on></span></summary>
+                            <fieldset class="ovs-group__body ovs-set">
+                                <legend class="ovs-sr">a second camera</legend>
+                                <p class="ovs-hint" data-ovs-for="starting brb ending loading clock">one more little window, for a dog cam, your hands, a second angle. in poe's corner, poe stands beside it.</p>
+                                <p class="ovs-hint" data-ovs-for="screenshare">one more little window, for a dog cam, your hands, a second angle: under your camera, under the screen, or over a corner of the screen.</p>
+                                <label class="ovs-field ovs-field--row">where
+                                    <!-- the corners' words say which corner on this screen (setup-scenes.ts) -->
+                                    <select name="secondPlace">
+                                        <option value="none">nowhere, no second camera</option>
+                                        <option value="column" data-ovs-for="screenshare">under your camera</option>
+                                        <option value="below" data-ovs-for="screenshare">under the screen, beside your camera</option>
+                                        <option value="top-left">top left</option>
+                                        <option value="top-right">top right</option>
+                                        <option value="bottom-left">bottom left</option>
+                                        <option value="bottom-right">bottom right</option>
+                                    </select>
+                                </label>
+                                <div class="ovs-set--row">
+                                    <label class="ovs-check"><input type="radio" name="secondShape" value="wide" checked><span>wide</span></label>
+                                    <label class="ovs-check"><input type="radio" name="secondShape" value="rounded"><span>rounded square</span></label>
+                                    <label class="ovs-check"><input type="radio" name="secondShape" value="circle"><span>circle</span></label>
+                                </div>
+                                <div class="ovs-set--row">
+                                    <label class="ovs-check"><input type="radio" name="secondSize" value="small" checked><span>small</span></label>
+                                    <label class="ovs-check"><input type="radio" name="secondSize" value="medium"><span>medium</span></label>
+                                    <label class="ovs-check"><input type="radio" name="secondSize" value="big"><span>big</span></label>
+                                </div>
+                                <label class="ovs-field">a name tag on it <em>leave it empty for none</em>
+                                    <input type="text" name="secondLabel" maxlength="24" autocomplete="off" placeholder="dog cam">
+                                </label>
+                            </fieldset>
+                        </details>
+
                         <details class="ovs-group" data-ovs-for="screenshare">
                             <summary>widgets on the frame <span class="ovs-group__count" data-ovs-frame-count></span></summary>
                             <div class="ovs-group__body">
@@ -389,9 +423,10 @@
                             <span class="ovs-out__status" role="status" data-ovs-scene-status></span>
                             <button type="button" class="btn btn--ghost btn--sm ovs-remove" data-ovs-scene-remove>remove this screen</button>
                         </div>
-                        <div class="ovs-holes" data-ovs-for="screenshare">
+                        <!-- shown when the screen has windows: the screen share's, or a second camera (setup-scenes.ts) -->
+                        <div class="ovs-holes" data-ovs-holes-box hidden>
                             <h3 class="ovs-holes__title">in OBS</h3>
-                            <p>put your screen capture and camera <strong>under</strong> this browser source, then give each the spot below (right-click, transform, edit transform):</p>
+                            <p>put each video <strong>under</strong> this browser source, then give it the spot below (right-click, transform, edit transform):</p>
                             <ul class="ovs-holes__list" data-ovs-holes></ul>
                         </div>
                         <p class="ovs-holes__note" data-ovs-for="starting">tick <strong>refresh browser when scene becomes active</strong> on this source, so a timer starts again each time.</p>
