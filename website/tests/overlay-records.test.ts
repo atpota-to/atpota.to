@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanWidgets, fromRecord, styleFor, toRecord, WIDGET_KINDS, WIDGET_STYLES } from '../src/overlay/config.js';
 import { createLayout } from '../src/overlay/layout.js';
-import { apca, DEMO_CHAT, hueOf, KEEP, MIN_LC, mountOnscreenChat, PAPER, POP_FADE_MS, POP_MS, readable } from '../src/overlay/onscreen.js';
+import { apca, DEMO_CHAT, hueOf, KEEP, MIN_LC, mountOnscreenChat, PAPER, POP_FADE_MS, POP_MS, readable, streamplaceColor } from '../src/overlay/onscreen.js';
 import { readParams, readWidgets, toSearch, writeWidgets } from '../src/overlay/params.js';
 import {
   activityOf,
@@ -306,9 +306,9 @@ describe('the chat on screen', () => {
     const [a1, a2, b] = [...el.querySelectorAll<HTMLElement>('.ov-chat__msg')];
     expect(a1!.dataset.color).toBe('ff00e2');
     expect(a1!.dataset.hue).toBeUndefined();
-    // a little darker on the cream paper, and lighter on the brown
-    expect(a1!.style.getPropertyValue('--ov-who-light')).toBe(readable({ red: 255, green: 0, blue: 226 }, 'light'));
-    expect(a1!.style.getPropertyValue('--ov-who-dark')).toBe(readable({ red: 255, green: 0, blue: 226 }, 'dark'));
+    // as stream.place shows it, which reads on both papers
+    expect(a1!.style.getPropertyValue('--ov-who-light')).toBe('rgb(190, 80, 177)');
+    expect(a1!.style.getPropertyValue('--ov-who-dark')).toBe('rgb(190, 80, 177)');
     expect(b!.dataset.color).toBeUndefined();
     expect(b!.dataset.hue).toBe(String(hueOf('did:plc:b')));
     chat.recolor('did:plc:a', { red: 0, green: 0, blue: 0 });
@@ -338,42 +338,52 @@ describe('the chat on screen', () => {
   const rgb = (css: string) => css.match(/\d+/g)!.map(Number) as [number, number, number];
   const asRgb = ([red, green, blue]: readonly [number, number, number]) => ({ red, green, blue });
 
-  it('makes every colour read on both papers, and keeps one that already does exactly', () => {
-    for (const theme of ['light', 'dark'] as const) {
-      for (const c of COLOURS) {
-        const shown = rgb(readable(asRgb(c), theme));
-        if (Math.abs(apca([...c], PAPER[theme])) >= MIN_LC) expect(shown).toEqual([...c]);
-        else expect(Math.abs(apca(shown, PAPER[theme]))).toBeGreaterThanOrEqual(MIN_LC);
-      }
+  it('works out colours as stream.place shows them', () => {
+    // worked by hand from stream.place's getRgbColor: 45% toward grey, then dark ones lifted to luma 110
+    expect(streamplaceColor({ red: 255, green: 0, blue: 226 })).toEqual([190, 80, 177]);
+    expect(streamplaceColor({ red: 0, green: 0, blue: 0 })).toEqual([110, 110, 110]);
+    expect(streamplaceColor({ red: 255, green: 255, blue: 255 })).toEqual([255, 255, 255]);
+    expect(streamplaceColor({ red: 158, green: 158, blue: 158 })).toEqual([158, 158, 158]);
+    expect(streamplaceColor({ red: 255, green: 235, blue: 59 })).toEqual([242, 231, 134]);
+    expect(streamplaceColor({ red: 63, green: 81, blue: 181 })).toEqual([100, 108, 155]);
+    // the softening keeps luma, and nothing comes out darker than luma 110
+    for (const c of COLOURS) {
+      const [r, g, b] = streamplaceColor(asRgb(c));
+      const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      expect(luma).toBeGreaterThanOrEqual(109.5);
+      const before = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+      if (before >= 110) expect(Math.abs(luma - before)).toBeLessThan(1);
     }
-    expect(readable({ red: 63, green: 81, blue: 181 }, 'light')).toBe('rgb(63, 81, 181)');
-    expect(readable({ red: 255, green: 235, blue: 59 }, 'dark')).toBe('rgb(255, 235, 59)');
   });
 
-  it('moves only as far as it must, the right way, keeping the hue', () => {
-    const hueOfRgb = ([r, g, b]: readonly number[]) => {
-      const [x, y] = [r! - (g! + b!) / 2, (Math.sqrt(3) / 2) * (g! - b!)];
-      return (Math.atan2(y, x) * 180) / Math.PI;
-    };
-    for (const [theme, sign] of [['light', 1], ['dark', -1]] as const) {
-      for (const c of COLOURS) {
-        const before = apca([...c], PAPER[theme]);
-        if (Math.abs(before) >= MIN_LC) continue;
-        const shown = rgb(readable(asRgb(c), theme));
-        // darker on the cream paper, lighter on the brown: same polarity as the text
-        expect(Math.sign(apca(shown, PAPER[theme]))).toBe(sign);
-        // and not much past the target (a little for rounding)
-        expect(Math.abs(apca(shown, PAPER[theme]))).toBeLessThan(MIN_LC + 2);
-        // a coloured name stays near its own hue
-        if (Math.max(...c) - Math.min(...c) > 60 && Math.max(...shown) - Math.min(...shown) > 30) {
-          const d = Math.abs(((hueOfRgb(shown) - hueOfRgb(c) + 540) % 360) - 180);
-          expect(d).toBeLessThan(25);
-        }
+  it("shows stream.place's colour exactly on the dark paper, as stream.place's dark chat does", () => {
+    for (const c of COLOURS) expect(rgb(readable(asRgb(c), 'dark'))).toEqual(streamplaceColor(asRgb(c)));
+  });
+
+  it("keeps stream.place's colour on the light paper unless it would vanish, then darkens it just enough", () => {
+    let kept = 0;
+    for (const c of COLOURS) {
+      const sp = streamplaceColor(asRgb(c));
+      const shown = rgb(readable(asRgb(c), 'light'));
+      if (Math.abs(apca([...sp], PAPER.light)) >= MIN_LC) {
+        expect(shown).toEqual([...sp]);
+        kept++;
+        continue;
+      }
+      const lc = apca(shown, PAPER.light);
+      expect(lc).toBeGreaterThanOrEqual(MIN_LC);
+      expect(lc).toBeLessThan(MIN_LC + 2);
+      // darker, never lighter, and in its own hue
+      expect(Math.max(...shown)).toBeLessThanOrEqual(Math.max(...sp));
+      if (Math.max(...sp) - Math.min(...sp) > 40 && Math.max(...shown) - Math.min(...shown) > 20) {
+        const hueOfRgb = ([r, g, b]: readonly number[]) => (Math.atan2((Math.sqrt(3) / 2) * (g! - b!), r! - (g! + b!) / 2) * 180) / Math.PI;
+        expect(Math.abs(((hueOfRgb(shown) - hueOfRgb(sp) + 540) % 360) - 180)).toBeLessThan(25);
       }
     }
-    // stream.place's yellow on cream turns gold, its indigo on brown periwinkle
-    expect(readable({ red: 255, green: 235, blue: 59 }, 'light')).toBe('rgb(154, 141, 0)');
-    expect(readable({ red: 63, green: 81, blue: 181 }, 'dark')).toBe('rgb(155, 178, 255)');
+    // most of what people pick reads on cream as it is
+    expect(kept).toBeGreaterThan(COLOURS.length / 2);
+    // stream.place's pale yellow can't: it goes to a gold
+    expect(readable({ red: 255, green: 235, blue: 59 }, 'light')).toBe('rgb(183, 171, 74)');
   });
 
   it('uses both theme colours in the stylesheet', () => {

@@ -153,8 +153,9 @@ via OBS* to hear Poe, and leave *shutdown source when not visible* off.
   other people's words reach the stream, through `textContent` only, and what stream.place
   hides stays hidden: deleted messages, ones you hide (`place.stream.chat.gate`), people
   you block, and anyone on Poe's ignore list. Names wear the colour each person picked in
-  stream.place chat (`place.stream.chat.profile`), darkened or lightened only when it
-  wouldn't read on the box, and change on screen when they change it.
+  stream.place chat (`place.stream.chat.profile`), the way stream.place shows it (softened,
+  dark ones lifted), and change on screen when they change it. On the light theme the few
+  that would vanish on cream, like stream.place's yellow, are darkened just enough to read.
 
 **Scenes** are full screens for the moments in between, each with its own URL and its
 own record (`to.atpota.poe.scene`, at the screen's id,

@@ -14,10 +14,11 @@
  * (app.bsky.graph.block in their repo, read every BLOCKS_MS) or told Poe to ignore.
  *
  * Names wear the colour their owner picked in stream.place chat (place.stream.chat.profile,
- * chat.ts), as it is unless it wouldn't read on the box's paper once it's on stream
- * (MIN_LC): then the same hue is taken darker (light theme) or lighter (dark theme) just
- * until it does. Without one, a name takes one of the overlay's HUES, the same for that
- * person every time.
+ * chat.ts) as stream.place itself shows it (streamplaceColor: softened, dark ones lifted),
+ * so the overlay matches the chat on stream.place. That's made for a dark background, so
+ * on the light theme's paper the few it would all but hide (MIN_LC) are taken just dark
+ * enough to read, in the same hue. Without one, a name takes one of the overlay's HUES,
+ * the same for that person every time.
  */
 
 import { line } from './records';
@@ -59,13 +60,33 @@ type Triple = readonly [number, number, number];
 export const PAPER: Readonly<Record<Theme, Triple>> = { light: [0xff, 0xfd, 0xf7], dark: [0x27, 0x1f, 0x15] };
 
 /**
- * How readable a name must be on the paper, as APCA lightness contrast (Lc, 0 to about
- * 106): 60 is APCA's floor for bold text around 16px. Tested on stream.place's own colours
- * through a 720p, 4:2:0 encode, which smears colour and keeps only lightness: below this,
- * saturated reds, blues and purples on the dark paper blur. WCAG 2's ratio wasn't used
- * because it calls light-on-dark pairs readable well before they are.
+ * How readable a name must be on the light theme's paper before it's changed, as APCA
+ * lightness contrast (Lc, 0 to about 106): 45 is APCA's floor for large or bold text.
+ * stream.place's colours keep a lightness made for its dark chat, so on cream the bright
+ * ones (its yellow, lime, amber, light green) fall to Lc 10 to 40 and all but vanish,
+ * while the rest read at 50 or more and stay exactly as stream.place shows them.
  */
-export const MIN_LC = 60;
+export const MIN_LC = 45;
+
+/**
+ * A colour as stream.place shows it in its chat, from its getRgbColor
+ * (js/components/src/components/chat/chat-message.tsx): pulled 45% toward its own grey,
+ * then, if its luma is under 110 (of 255), lifted toward white until it isn't.
+ */
+export function streamplaceColor(c: Rgb): Triple {
+  let { red, green, blue } = c;
+  const luma = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  red += (luma - red) * 0.45;
+  green += (luma - green) * 0.45;
+  blue += (luma - blue) * 0.45;
+  if (luma < 110) {
+    const t = (110 - luma) / (255 - luma || 1);
+    red += (255 - red) * t;
+    green += (255 - green) * t;
+    blue += (255 - blue) * t;
+  }
+  return [red, green, blue].map((v) => Math.max(0, Math.min(255, Math.round(v)))) as unknown as Triple;
+}
 
 // APCA-W3 0.0.98G-4g, for text on a background: the sign says which is lighter.
 const apcaY = (rgb: Triple) => {
@@ -132,20 +153,20 @@ function fromOklch(L: number, C: number, h: number): Triple {
 }
 
 /**
- * Someone's picked colour as CSS for a theme: theirs exactly when it reads (MIN_LC), else
- * the same hue only as much darker (light theme) or lighter (dark theme) as it takes.
+ * Someone's picked colour as CSS for a theme: exactly as stream.place shows it, except on
+ * the light paper where that wouldn't read (MIN_LC): then the same hue, only as much
+ * darker as it takes.
  */
 export function readable(c: Rgb, theme: Theme): string {
-  const picked: Triple = [c.red, c.green, c.blue];
+  const shown = streamplaceColor(c);
   const paper = PAPER[theme];
   const ok = (rgb: Triple) => Math.abs(apca(rgb, paper)) >= MIN_LC;
-  let rgb = picked;
-  if (!ok(picked)) {
-    const [L, C, h] = toOklch(picked);
-    // between the picked lightness and black (or white), which always reads; `far` always does
-    const lighter = theme === 'dark';
+  let rgb = shown;
+  if (theme === 'light' && !ok(shown)) {
+    const [L, C, h] = toOklch(shown);
+    // between its lightness and black, which always reads; `far` always does
     let near = L;
-    let far = lighter ? 1 : 0;
+    let far = 0;
     for (let i = 0; i < 24; i++) {
       const mid = (near + far) / 2;
       if (ok(fromOklch(mid, C, h))) far = mid;
