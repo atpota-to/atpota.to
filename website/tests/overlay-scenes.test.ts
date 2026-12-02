@@ -7,6 +7,7 @@ import { mountScene, DONE_TEXT } from '../src/overlay/scene-view.js';
 import {
   CANVAS,
   countdownText,
+  cutoutPath,
   frameHoles,
   framePath,
   fromSceneRecord,
@@ -21,10 +22,10 @@ import {
   withSceneOverrides,
   type Scene,
 } from '../src/overlay/scenes.js';
-import { fillSceneForm, holeLines, localInput, sceneFrom } from '../src/overlay/setup-scenes.js';
+import { cornerWords, fillSceneForm, holeLines, localInput, sceneFrom } from '../src/overlay/setup-scenes.js';
 import { DEFAULT_CONFIG } from '../src/overlay/config.js';
 import { columnZoom, createLayout, FILL_MAX, squeezeStack, tileRow } from '../src/overlay/layout.js';
-import { FRAME_GAP, readFrameWidgets, RIM, SCREEN_SIZES, SCREENS, writeFrameWidgets } from '../src/overlay/scenes.js';
+import { clearOf, FRAME_GAP, readFrameWidgets, RIM, SCREEN_SIZES, SCREENS, SECOND_OFF, secondHole, writeFrameWidgets, type Rect, type SecondCamera } from '../src/overlay/scenes.js';
 
 const read = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.url).href), 'utf8');
 const STREAMER = 'did:plc:gq4fo3u6tqzzdkjlwzpb23tj';
@@ -59,6 +60,11 @@ describe('scenes', () => {
       expect(fromSceneRecord(kind, record)).toEqual(SCENE_DEFAULTS[kind]);
     }
     expect(lexicon.defs.main.record.properties.background.knownValues).toEqual(['day', 'night', 'garden', 'butter']);
+    // every ref has its def, and the record's fields are the scene's
+    const refs = JSON.stringify(lexicon).match(/"ref":"#[A-Za-z]+"/g)!.map((r) => r.slice(8, -1));
+    for (const ref of refs) expect(lexicon.defs).toHaveProperty(ref);
+    expect(Object.keys(lexicon.defs.main.record.properties).sort()).toEqual([...Object.keys(SCENE_DEFAULTS.brb), 'createdAt', 'updatedAt'].sort());
+    expect(lexicon.defs.secondCamera.properties.place.knownValues).toEqual(['none', 'top-left', 'top-right', 'bottom-left', 'bottom-right', 'column', 'below']);
   });
 
   it('go in the URL and come back the same, for the preview', () => {
@@ -171,6 +177,69 @@ describe('scenes', () => {
     expect(squeezeStack([300, 300], 320)).toBe(0.5);
   });
 
+  it("cut a second camera out of any screen: in a corner, or round the screen share's screen", () => {
+    const cam = (o: Partial<SecondCamera>): SecondCamera => ({ ...SECOND_OFF, ...o });
+    for (const kind of SCENE_KINDS) expect(secondHole(SCENE_DEFAULTS[kind])).toBeNull();
+    // in a corner of the canvas, as far in as the screen share's windows are
+    expect(secondHole({ ...SCENE_DEFAULTS.brb, secondCamera: cam({ place: 'bottom-right' }) })).toEqual({ r: { x: 1560, y: 860, w: 320, h: 180 }, over: false });
+    expect(secondHole({ ...SCENE_DEFAULTS.ending, secondCamera: cam({ place: 'top-left', shape: 'circle', size: 'big' }) })!.r).toEqual({ x: 40, y: 40, w: 320, h: 320 });
+    expect(secondHole({ ...SCENE_DEFAULTS.loading, secondCamera: cam({ place: 'bottom-left', size: 'medium' }) })!.r).toEqual({ x: 40, y: 815, w: 400, h: 225 });
+    // the screen share's own places, on another screen, are the corner nearest them
+    expect(secondHole({ ...SCENE_DEFAULTS.clock, secondCamera: cam({ place: 'column' }) })!.r).toMatchObject({ x: 1560, y: 40 });
+    expect(secondHole({ ...SCENE_DEFAULTS.clock, secondCamera: cam({ place: 'below' }) })!.r).toMatchObject({ x: 1560, y: 860 });
+
+    // under the camera: the top of the column, no wider than it, and the column starts under it
+    const column = frameHoles({ side: 'right', shape: 'rounded' }, 'big', cam({ place: 'column', size: 'big' }));
+    expect(column.second).toEqual({ x: 1520, y: 440, w: 360, h: 203 });
+    expect(column.column).toEqual({ x: 1510, y: 673, w: 380, h: 377 });
+    // under the screen: at the camera's end, as tall as the room at most, and the room stops short of it
+    const below = frameHoles({ side: 'right', shape: 'rounded' }, 'big', cam({ place: 'below' }));
+    expect(below.second).toEqual({ x: 1214, y: 890, w: 266, h: 150 });
+    expect(below.below).toEqual({ x: 30, y: 880, w: 1154, h: 170 });
+    const belowLeft = frameHoles({ side: 'left', shape: 'rounded' }, 'medium', cam({ place: 'below', shape: 'rounded' }));
+    expect(belowLeft.second!.x).toBe(belowLeft.screen.x);
+    expect(belowLeft.below.x).toBe(belowLeft.second!.x + belowLeft.second!.w + RIM + FRAME_GAP);
+    expect(belowLeft.below.x + belowLeft.below.w).toBe(belowLeft.screen.x + belowLeft.screen.w + RIM);
+    // over a corner of the screen: inside it, its rim clear of the screen's edge
+    const over = secondHole({ ...SCENE_DEFAULTS.screenshare, secondCamera: cam({ place: 'bottom-right' }) })!;
+    expect(over).toEqual({ r: { x: 40 + 1440 - 30 - 320, y: 40 + 810 - 30 - 180, w: 320, h: 180 }, over: true });
+
+    // every way round: on the canvas, clear of the other windows (or inside the screen), the rooms left whole
+    const apart = (a: Rect, b: Rect) => a.x + a.w + RIM <= b.x - RIM || b.x + b.w + RIM <= a.x - RIM || a.y + a.h + RIM <= b.y - RIM || b.y + b.h + RIM <= a.y - RIM;
+    const inside = (a: Rect, b: Rect) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
+    for (const size of SCREEN_SIZES)
+      for (const side of ['right', 'left', 'none'] as const)
+        for (const place of ['column', 'below', 'top-left', 'bottom-right'] as const)
+          for (const shape of ['wide', 'rounded', 'circle'] as const)
+            for (const big of ['small', 'big'] as const) {
+              const h = frameHoles({ side, shape: 'rounded' }, size, cam({ place, shape, size: big }));
+              const r = h.second!;
+              expect(r.w / r.h).toBeCloseTo(shape === 'wide' ? 16 / 9 : 1, 1);
+              expect(inside({ x: r.x - RIM, y: r.y - RIM, w: r.w + 2 * RIM, h: r.h + 2 * RIM }, { x: 0, y: 0, ...CANVAS })).toBe(true);
+              if (place === 'top-left' || place === 'bottom-right') expect(inside(r, h.screen)).toBe(true);
+              else {
+                expect(apart(r, h.screen)).toBe(true);
+                if (h.camera) expect(apart(r, h.camera)).toBe(true);
+                expect(h.below.w).toBeGreaterThan(0);
+                expect(h.column.h).toBeGreaterThan(0);
+              }
+            }
+    // a second window in the path, as a circle when it is one
+    expect(cutoutPath([{ r: { x: 40, y: 40, w: 200, h: 200 }, circle: true }])).toContain('A100,100');
+  });
+
+  it('keep the second camera in the record and the URL, and an old record has none', () => {
+    const s: Scene = { ...SCENE_DEFAULTS.brb, secondCamera: { place: 'bottom-left', shape: 'circle', size: 'medium', label: 'dog cam & co' } };
+    const rec = toSceneRecord(s, '2026-10-01T00:00:00.000Z', new Date());
+    expect(rec.secondCamera).toEqual({ place: 'bottom-left', shape: 'circle', size: 'medium', label: 'dog cam & co' });
+    expect(fromSceneRecord('brb', rec)).toEqual(s);
+    expect(withSceneOverrides(SCENE_DEFAULTS.brb, readSceneParams(`?${sceneSearch(s)}`).overrides)).toEqual(s);
+    const sh: Scene = { ...SCENE_DEFAULTS.screenshare, secondCamera: { place: 'column', shape: 'wide', size: 'big', label: '' } };
+    expect(withSceneOverrides(SCENE_DEFAULTS.screenshare, readSceneParams(`?${sceneSearch(sh)}`).overrides)).toEqual(sh);
+    expect(fromSceneRecord('brb', { title: 'brb' }).secondCamera).toEqual(SECOND_OFF);
+    expect(fromSceneRecord('brb', { secondCamera: { place: 'ceiling', shape: 'star', size: 9, label: 'a\nvery long name for a little dog' } }).secondCamera).toEqual({ ...SECOND_OFF, label: 'a very long name for a l' });
+  });
+
   it('count down as people read clocks', () => {
     expect(countdownText(299_001)).toBe('5:00');
     expect(countdownText(65_000)).toBe('1:05');
@@ -256,6 +325,38 @@ describe('the scene on the overlay', () => {
     expect(root.querySelector<HTMLElement>('[data-ov-frame-slot="beside"]')!.style.width).toBe('460px');
   });
 
+  it('cuts a second camera out of any screen, with its name tag, and Poe stands beside it', () => {
+    const root = page();
+    const view = mountScene(root);
+    const second = root.querySelector<HTMLElement>('[data-ovsc-hole="second"]')!;
+    const tag = root.querySelector<HTMLElement>('[data-ovsc-tag]')!;
+    view.show(SCENE_DEFAULTS.brb);
+    expect(root.querySelector<HTMLElement>('[data-ovsc-holes]')!.hidden).toBe(true);
+    expect(second.hidden).toBe(true);
+    view.show({ ...SCENE_DEFAULTS.brb, secondCamera: { place: 'bottom-right', shape: 'wide', size: 'small', label: '<i>dog cam</i>' } });
+    expect(root.querySelector<HTMLElement>('[data-ovsc-holes]')!.hidden).toBe(false);
+    expect(root.querySelector<HTMLElement>('[data-ovsc-hole="screen"]')!.hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>('[data-ovsc-hole="camera"]')!.hidden).toBe(true);
+    expect(second.hidden).toBe(false);
+    expect([second.style.left, second.style.top, second.style.width, second.style.height]).toEqual(['1560px', '860px', '320px', '180px']);
+    expect(tag.textContent).toBe('<i>dog cam</i>');
+    expect(tag.hidden).toBe(false);
+    expect(root.querySelector('i')).toBeNull();
+    expect(document.body.dataset.second).toBe('bottom-right');
+    expect(document.body.style.getPropertyValue('--ovsc-second-room')).toBe(`${clearOf(320)}px`);
+    expect(document.body.style.getPropertyValue('--ovsc-second-down')).toBe(`${clearOf(180)}px`);
+    // on the screen share Poe has its column: nothing to step aside for
+    view.show({ ...SCENE_DEFAULTS.screenshare, secondCamera: { place: 'column', shape: 'circle', size: 'small', label: '' } });
+    expect(document.body.dataset.second).toBeUndefined();
+    expect(second.classList.contains('is-circle')).toBe(true);
+    expect(tag.hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>('[data-ov-frame-slot="beside"]')!.style.top).toBe(`${440 + 200 + RIM + FRAME_GAP}px`);
+    view.show(SCENE_DEFAULTS.ending);
+    expect(second.hidden).toBe(true);
+    expect(document.body.dataset.second).toBeUndefined();
+    view.show(null);
+  });
+
   it("puts the screen share's own widgets on its frame, over the layout's", () => {
     const root = page();
     const view = mountScene(root);
@@ -318,10 +419,36 @@ describe('the scenes on the setup page', () => {
     expect(localInput(null)).toBe('');
   });
 
+  it("puts a second camera in the form on any screen, its corners as that screen has them", () => {
+    page();
+    const form = document.querySelector<HTMLFormElement>('[data-ovs-scene-form]')!;
+    const place = form.querySelector<HTMLSelectElement>('select[name="secondPlace"]')!;
+    const on = document.querySelector('[data-ovs-second-on]')!;
+    const brb: Scene = { ...SCENE_DEFAULTS.brb, secondCamera: { place: 'top-right', shape: 'rounded', size: 'big', label: 'dog cam' } };
+    fillSceneForm(form, brb);
+    expect(sceneFrom(form, brb)).toEqual(brb);
+    expect(on.textContent).toBe('on');
+    expect(place.querySelector<HTMLOptionElement>('option[value="top-right"]')!.textContent).toBe('top right corner');
+    // under the camera and under the screen are the screen share's
+    expect(place.querySelector<HTMLOptionElement>('option[value="column"]')!.disabled).toBe(true);
+    const sh: Scene = { ...SCENE_DEFAULTS.screenshare, secondCamera: { place: 'below', shape: 'wide', size: 'medium', label: '' } };
+    fillSceneForm(form, sh);
+    expect(sceneFrom(form, sh)).toEqual(sh);
+    expect(place.querySelector<HTMLOptionElement>('option[value="column"]')!.disabled).toBe(false);
+    expect(place.querySelector<HTMLOptionElement>('option[value="top-right"]')!.textContent).toBe(cornerWords('screenshare', 'top-right'));
+    fillSceneForm(form, SCENE_DEFAULTS.ending);
+    expect(sceneFrom(form, SCENE_DEFAULTS.ending).secondCamera).toEqual(SECOND_OFF);
+    expect(on.textContent).toBe('');
+  });
+
   it("says where the screen share's windows are", () => {
     expect(holeLines({ ...SCENE_DEFAULTS.screenshare })).toEqual(['screen capture: x 40, y 40, 1440 × 810', 'camera: x 1520, y 40, 360 × 360']);
     expect(holeLines({ ...SCENE_DEFAULTS.screenshare, frame: { ...SCENE_DEFAULTS.screenshare.frame, size: 'medium' } })[0]).toBe('screen capture: x 40, y 40, 1280 × 720');
     expect(holeLines({ ...SCENE_DEFAULTS.screenshare, camera: { side: 'none', shape: 'rounded' } })).toHaveLength(1);
+    // and a second camera's, on any screen, by its name tag
+    expect(holeLines(SCENE_DEFAULTS.brb)).toEqual([]);
+    expect(holeLines({ ...SCENE_DEFAULTS.brb, secondCamera: { place: 'bottom-right', shape: 'wide', size: 'small', label: 'dog cam' } })).toEqual(['dog cam: x 1560, y 860, 320 × 180']);
+    expect(holeLines({ ...SCENE_DEFAULTS.screenshare, secondCamera: { place: 'top-left', shape: 'circle', size: 'small', label: '' } })[2]).toBe('second camera (above your screen capture, it shows as a circle): x 70, y 70, 200 × 200');
   });
 
   it('makes ids from names that fit a record key and the URL', () => {

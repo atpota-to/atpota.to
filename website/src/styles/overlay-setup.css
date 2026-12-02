@@ -726,6 +726,18 @@ html.ovs-full-open {
 .ovs-sketch--screen:has(.ovs-sketch__cam--left) .ovs-sketch__window,
 .ovs-sketch--screen:has(.ovs-sketch__cam--left) .ovs-sketch__bar { left: auto; right: 2%; }
 
+/* a second camera (setup-library.ts puts it where it is on the canvas), rimmed in paper */
+.ovs-sketch__second {
+  position: absolute;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.55);
+  box-shadow: 0 0 0 2px var(--paper);
+}
+
+.ovs-sketch__second.is-circle {
+  border-radius: 50%;
+}
+
 /* the screen share's title bar, under its screen */
 .ovs-sketch__bar {
   position: absolute;
