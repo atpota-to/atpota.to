@@ -25,6 +25,11 @@ class FakeSocket {
     const record = { $type: 'place.stream.chat.message', text, streamer: STREAMER, createdAt: new Date().toISOString() };
     this.onmessage?.({ data: JSON.stringify({ kind: 'commit', did, time_us: Date.now() * 1000, commit: { operation: 'create', collection: 'place.stream.chat.message', rkey, record } }) });
   }
+  /** Someone saved their stream.place chat profile (as streamplace-pride does after each message). */
+  profile(did: string, color: { red: number; green: number; blue: number }) {
+    const record = { $type: 'place.stream.chat.profile', color };
+    this.onmessage?.({ data: JSON.stringify({ kind: 'commit', did, time_us: Date.now() * 1000, commit: { operation: 'update', collection: 'place.stream.chat.profile', rkey: 'self', record } }) });
+  }
 }
 
 async function openOverlay(search: string): Promise<FakeSocket> {
@@ -56,6 +61,32 @@ describe('the overlay page', () => {
     await vi.waitFor(() => expect(chatLines()).toHaveLength(1));
     expect(chatLines()[0]).toContain('is that a dog on stream');
     expect(box.dataset.state).toBe('ready');
+  });
+
+  it('keeps each message in the colour its writer had when they sent it, so a colour changed after every message shows as a rainbow', async () => {
+    const socket = await openOverlay('w=chat:tr:100');
+    const pride = 'did:plc:pridepridepride00000000';
+    const [red, orange, yellow, green] = [
+      { red: 255, green: 0, blue: 0 },
+      { red: 255, green: 25, blue: 0 },
+      { red: 255, green: 51, blue: 0 },
+      { red: 255, green: 76, blue: 0 },
+    ];
+    // they chatted somewhere else first, so the overlay already heard their colour;
+    // then each message is on screen before the plugin changes it again
+    socket.profile(pride, red);
+    socket.chat(pride, '3p1', 'one');
+    await vi.waitFor(() => expect(chatLines()).toHaveLength(1));
+    socket.profile(pride, orange);
+    socket.chat(pride, '3p2', 'two');
+    await vi.waitFor(() => expect(chatLines()).toHaveLength(2));
+    socket.profile(pride, yellow);
+    socket.chat(pride, '3p3', 'three');
+    await vi.waitFor(() => expect(chatLines()).toHaveLength(3));
+    socket.profile(pride, green);
+    await new Promise((r) => setTimeout(r, 20));
+    const colors = [...document.querySelectorAll<HTMLElement>('[data-ov-widget="chat"] [data-ov-chat-list] > *')].map((li) => li.dataset.color);
+    expect(colors).toEqual(['ff0000', 'ff1900', 'ff3300']);
   });
 
   it('shows it in a chat box in the main layout, and leaves it off the screen when there is no chat box', async () => {

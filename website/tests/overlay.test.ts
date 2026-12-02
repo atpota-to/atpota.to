@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CHAT, CHAT_PROFILE, FOLLOW, GATE, HANDLE_MAX, LIVESTREAM, OVERLAY, SCENE, NOBODY, atHandle, avatarUrl, chatColor, commandOf, createNames, eventFor, jetstreamUrl, listen, resolveActor } from '../src/overlay/chat.js';
+import { CHAT, CHAT_PROFILE, FOLLOW, GATE, HANDLE_MAX, LIVESTREAM, OVERLAY, SCENE, NOBODY, STREAMPLACE_DEFAULT_COLORS, atHandle, avatarUrl, chatColor, commandOf, createNames, defaultColorOf, eventFor, HEARD_MAX, jetstreamUrl, listen, resolveActor } from '../src/overlay/chat.js';
 import { appsLine, createGate, endedLine, followLine, forecastLine, helloLine, liveLine, petLine, weatherLine } from '../src/overlay/lines.js';
 import { readParams, readWidgets, toSearch, writeWidgets } from '../src/overlay/params.js';
 import { DEFAULT_CONFIG, fromRecord, OVERLAY_NSID, SLOTS, toRecord, WIDGET_HOME, WIDGET_KINDS, withOverrides, type OverlayConfig } from '../src/overlay/config.js';
@@ -238,9 +238,10 @@ describe('the stream', () => {
     const magenta = { red: 255, green: 0, blue: 226 };
     expect(eventFor(commit('did:plc:a', CHAT_PROFILE, { color: magenta }, 'update', 'self'), STREAMER)).toEqual({ kind: 'chatcolor', did: 'did:plc:a', color: magenta });
     expect(eventFor(commit('did:plc:a', CHAT_PROFILE, { color: magenta }, 'create', 'self'), STREAMER)).toEqual({ kind: 'chatcolor', did: 'did:plc:a', color: magenta });
-    // a profile without a colour, or its removal, is back to the overlay's own
+    // a profile without a colour is back to the overlay's own
     expect(eventFor(commit('did:plc:a', CHAT_PROFILE, { selfLabels: ['bot'] }, 'update', 'self'), STREAMER)).toEqual({ kind: 'chatcolor', did: 'did:plc:a', color: null });
-    expect(eventFor({ kind: 'commit', did: 'did:plc:a', commit: { operation: 'delete', collection: CHAT_PROFILE, rkey: 'self' } }, STREAMER)).toEqual({ kind: 'chatcolor', did: 'did:plc:a', color: null });
+    // stream.place keeps the last colour of a deleted profile, so the overlay pays the delete no mind
+    expect(eventFor({ kind: 'commit', did: 'did:plc:a', commit: { operation: 'delete', collection: CHAT_PROFILE, rkey: 'self' } }, STREAMER)).toBeNull();
     expect(eventFor(commit('did:plc:a', CHAT_PROFILE, { color: magenta }, 'create', 'other'), STREAMER)).toBeNull();
   });
 
@@ -365,10 +366,44 @@ describe('the stream', () => {
     expect((await names(DID)).color).toEqual({ red: 1, green: 2, blue: 3 });
     names.recolor(DID, null);
     expect(await names(DID)).toEqual({ handle: '@colour.test', avatar: null, color: null });
-    // nobody looked up yet stays unlooked-up
-    names.recolor('did:plc:stranger', magenta);
-    const none = createNames(network(null));
-    expect((await none(DID)).color).toBeNull();
+  });
+
+  it('gives a message the colour its writer had when they sent it, as stream.place does', async () => {
+    const red = { red: 255, green: 0, blue: 0 };
+    const orange = { red: 255, green: 25, blue: 0 };
+    const names = createNames(network({ color: red }));
+    // streamplace-pride changes the colour after each message: each keeps its own
+    const first = names(DID);
+    names.recolor(DID, orange);
+    const second = names(DID);
+    names.recolor(DID, { red: 255, green: 51, blue: 0 });
+    expect((await first).color).toEqual(red);
+    expect((await second).color).toEqual(orange);
+  });
+
+  it("remembers colours heard from people not seen yet, so their first message needn't ask their PDS", async () => {
+    const magenta = { red: 255, green: 0, blue: 226 };
+    const fetchImpl = network({ color: { red: 1, green: 2, blue: 3 } });
+    const names = createNames(fetchImpl);
+    names.recolor(DID, magenta);
+    expect(await names(DID)).toEqual({ handle: '@colour.test', avatar: null, color: magenta });
+    expect(vi.mocked(fetchImpl).mock.calls.map(([url]) => String(url)).filter((url) => !url.includes('getProfile'))).toEqual([]);
+    // and only so many of them
+    const many = createNames(fetchImpl);
+    for (let i = 0; i <= HEARD_MAX; i++) many.recolor(i === 0 ? DID : `did:plc:someone${i}`, magenta);
+    expect((await many(DID)).color).toEqual({ red: 1, green: 2, blue: 3 });
+  });
+
+  it("gives someone with no chat profile the colour stream.place gives them, from their DID", async () => {
+    expect((await createNames(network(null))(DID)).color).toEqual(defaultColorOf(DID));
+    // the reference values are from Go's hash/fnv, as stream.place hashes
+    expect(STREAMPLACE_DEFAULT_COLORS).toHaveLength(19);
+    expect(defaultColorOf('did:plc:gq4fo3u6tqzzdkjlwzpb23tj')).toEqual({ red: 121, green: 85, blue: 72 });
+    expect(defaultColorOf('did:plc:z72i7hdynmk6r22z27h6tvur')).toEqual({ red: 0, green: 188, blue: 212 });
+    expect(defaultColorOf('did:web:example.com')).toEqual({ red: 33, green: 150, blue: 243 });
+    // a PDS that can't be read is no reason to guess
+    const down = vi.fn(async (url: string) => (url.includes('getProfile') ? new Response(JSON.stringify({ handle: 'colour.test' })) : new Response('nope', { status: 502 }))) as unknown as typeof fetch;
+    expect((await createNames(down)('did:plc:unreachable')).color).toBeNull();
   });
 
   it("doesn't hold a message for a slow PDS: the next one gets the colour", async () => {

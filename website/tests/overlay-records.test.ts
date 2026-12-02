@@ -298,10 +298,10 @@ describe('the chat on screen', () => {
     chat.demo(false);
   });
 
-  it("paints names in their stream.place chat colour, and follows a change", () => {
+  it('paints each name in the stream.place chat colour it was sent with', () => {
     const { el, chat } = setup();
     chat.add({ did: 'did:plc:a', rkey: '1', text: 'hi' }, who('@a', { red: 255, green: 0, blue: 226 }));
-    chat.add({ did: 'did:plc:a', rkey: '2', text: 'again' }, who('@a', { red: 255, green: 0, blue: 226 }));
+    chat.add({ did: 'did:plc:a', rkey: '2', text: 'again' }, who('@a', { red: 0, green: 0, blue: 0 }));
     chat.add({ did: 'did:plc:b', rkey: '3', text: 'plain' }, who('@b'));
     const [a1, a2, b] = [...el.querySelectorAll<HTMLElement>('.ov-chat__msg')];
     expect(a1!.dataset.color).toBe('ff00e2');
@@ -309,15 +309,12 @@ describe('the chat on screen', () => {
     // as stream.place shows it, which reads on both papers
     expect(a1!.style.getPropertyValue('--ov-who-light')).toBe('rgb(190, 80, 177)');
     expect(a1!.style.getPropertyValue('--ov-who-dark')).toBe('rgb(190, 80, 177)');
+    // one person, two colours: each message keeps its own
+    expect(a2!.dataset.color).toBe('000000');
+    expect(a2!.style.getPropertyValue('--ov-who-dark')).toBe('rgb(110, 110, 110)');
     expect(b!.dataset.color).toBeUndefined();
     expect(b!.dataset.hue).toBe(String(hueOf('did:plc:b')));
-    chat.recolor('did:plc:a', { red: 0, green: 0, blue: 0 });
-    expect(a2!.dataset.color).toBe('000000');
-    chat.recolor('did:plc:a', null);
-    expect(a1!.dataset.color).toBeUndefined();
-    expect(a2!.dataset.hue).toBe(String(hueOf('did:plc:a')));
-    expect(a2!.style.getPropertyValue('--ov-who-light')).toBe('');
-    expect(b!.dataset.hue).toBe(String(hueOf('did:plc:b')));
+    expect(b!.style.getPropertyValue('--ov-who-light')).toBe('');
   });
 
   it('measures contrast as APCA does', () => {
