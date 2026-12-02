@@ -179,27 +179,21 @@ export function readable(c: Rgb, theme: Theme): string {
 
 const hex = (c: Rgb) => [c.red, c.green, c.blue].map((v) => v.toString(16).padStart(2, '0')).join('');
 
-/** A message's name in its writer's chat colour, or back in their hue without one. */
+/** A new message's name in the chat colour its writer had when they sent it, or in their hue without one. */
 function paint(li: HTMLElement, color: Rgb | null): void {
-  if (color) {
-    li.style.setProperty('--ov-who-light', readable(color, 'light'));
-    li.style.setProperty('--ov-who-dark', readable(color, 'dark'));
-    li.dataset.color = hex(color);
-    delete li.dataset.hue;
-  } else {
-    li.style.removeProperty('--ov-who-light');
-    li.style.removeProperty('--ov-who-dark');
-    delete li.dataset.color;
+  if (!color) {
     li.dataset.hue = String(hueOf(li.dataset.did ?? ''));
+    return;
   }
+  li.style.setProperty('--ov-who-light', readable(color, 'light'));
+  li.style.setProperty('--ov-who-dark', readable(color, 'dark'));
+  li.dataset.color = hex(color);
 }
 
 export interface OnscreenChat {
   add(m: { did: string; rkey: string; text: string }, who: Who): void;
   /** Its writer deleted it, or the streamer hid it. */
   remove(did: string, rkey: string, forGood?: boolean): void;
-  /** Someone changed their chat colour: their messages on screen take the new one. */
-  recolor(did: string, color: Rgb | null): void;
   /** Accounts whose messages never show (the streamer's ignore list, as DIDs). */
   setSkip(dids: Set<string>): void;
   /** Starts reading the streamer's blocks, and keeps them current. */
@@ -271,9 +265,6 @@ export function mountOnscreenChat(el: HTMLElement, opts: { win?: Window; fetchIm
       const k = key(did, rkey);
       if (forGood) hidden.add(k);
       drop((li) => li.dataset.key === k);
-    },
-    recolor(did, color) {
-      for (const li of list.children as HTMLCollectionOf<HTMLElement>) if (li.dataset.did === did) paint(li, color);
     },
     setSkip(dids) {
       skip = dids;

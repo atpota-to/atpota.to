@@ -207,10 +207,8 @@ async function start(): Promise<void> {
   const onEvent = async (e: StreamEvent) => {
     if (e.kind === 'record') return records.changed(e.collection);
     if (e.kind === 'unchat' || e.kind === 'hide') return onscreen?.remove(e.did, e.rkey, e.kind === 'hide');
-    if (e.kind === 'chatcolor') {
-      names.recolor(e.did, e.color);
-      return onscreen?.recolor(e.did, e.color);
-    }
+    // their next message has it; the ones on screen keep theirs, as in stream.place's live chat
+    if (e.kind === 'chatcolor') return names.recolor(e.did, e.color);
     // the chat box wherever it is: in the layout, or on a screen share's frame (which isn't in config.widgets)
     if (e.kind === 'chat' && onscreen && shown.has('chat') && !skip.has(e.did)) {
       const m = e;

@@ -62,7 +62,7 @@ export type StreamEvent =
   | { kind: 'unchat'; did: string; rkey: string }
   /** The streamer hid a message in their chat. */
   | { kind: 'hide'; did: string; rkey: string }
-  /** Someone (anyone, anywhere) set, changed or cleared their stream.place chat colour. */
+  /** Someone (anyone, anywhere) saved their stream.place chat profile: its colour, or null for none. */
   | { kind: 'chatcolor'; did: string; color: Rgb | null }
   /** One of the streamer's own records that a record widget shows changed. */
   | { kind: 'record'; collection: string }
@@ -93,6 +93,43 @@ export function chatColor(color: unknown): Rgb | null {
   return channel(red) && channel(green) && channel(blue) ? { red, green, blue } : null;
 }
 
+/** The colours stream.place gives names in chat before their owners pick one, in its order (pkg/model/chat_message_default_colors.go). */
+export const STREAMPLACE_DEFAULT_COLORS: readonly Rgb[] = Object.freeze(
+  (
+    [
+      [244, 67, 54],
+      [233, 30, 99],
+      [156, 39, 176],
+      [103, 58, 183],
+      [63, 81, 181],
+      [33, 150, 243],
+      [3, 169, 244],
+      [0, 188, 212],
+      [0, 150, 136],
+      [76, 175, 80],
+      [139, 195, 74],
+      [205, 220, 57],
+      [255, 235, 59],
+      [255, 193, 7],
+      [255, 152, 0],
+      [255, 87, 34],
+      [121, 85, 72],
+      [158, 158, 158],
+      [96, 125, 139],
+    ] as const
+  ).map(([red, green, blue]) => Object.freeze({ red, green, blue })),
+);
+
+/**
+ * The colour stream.place gives someone who has no chat profile record: one of its defaults,
+ * picked by the 32-bit FNV-1a hash of their DID (pkg/model/chat_message.go, hashString).
+ */
+export function defaultColorOf(did: string): Rgb {
+  let h = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(did)) h = Math.imul(h ^ byte, 0x01000193) >>> 0;
+  return STREAMPLACE_DEFAULT_COLORS[h % STREAMPLACE_DEFAULT_COLORS.length]!;
+}
+
 /** "!weather", "!forecast", "!apps", "!pet", "!poe" at the start of a message (any case); anything else is chat. */
 export function commandOf(text: string): Command | null {
   const m = /^\s*!(weather|forecast|apps|pet|poe)\b/i.exec(text);
@@ -105,8 +142,8 @@ export function eventFor(message: unknown, streamer: string): StreamEvent | null
   const commit = message.commit;
   if (!obj(commit) || typeof commit.collection !== 'string') return null;
   if (commit.collection === CHAT_PROFILE) {
-    if (commit.rkey !== CHAT_PROFILE_RKEY) return null;
-    if (commit.operation === 'delete') return { kind: 'chatcolor', did: message.did, color: null };
+    // stream.place doesn't index a deleted chat profile, and keeps showing the last colour; so does the overlay
+    if (commit.rkey !== CHAT_PROFILE_RKEY || commit.operation === 'delete') return null;
     return obj(commit.record) ? { kind: 'chatcolor', did: message.did, color: chatColor(commit.record.color) } : null;
   }
   const own = message.did === streamer && (RECORD_COLLECTIONS as readonly string[]).includes(commit.collection);
@@ -257,7 +294,7 @@ export interface Who {
   /** "@handle", or null for an account without a working one. */
   handle: string | null;
   avatar: string | null;
-  /** The colour they picked for their name in stream.place chat, or null for none. */
+  /** Their name's colour in stream.place chat (the one they picked, or stream.place's default), or null when unknown. */
   color: Rgb | null;
 }
 
@@ -270,15 +307,24 @@ export const NOBODY: Who = Object.freeze({ handle: null, avatar: null, color: nu
  */
 export const COLOR_WAIT_MS = 2000;
 
+/** How many chat colours heard on Jetstream, from people not yet seen in this chat, are kept. */
+export const HEARD_MAX = 2000;
+
 export interface Names {
   (did: string): Promise<Who>;
-  /** They changed their chat colour (from Jetstream): later lookups get the new one. */
+  /**
+   * They saved a new chat colour (from Jetstream): their next message has it. As in
+   * stream.place's live chat, a message keeps the colour it came with, which is what
+   * lets a colour that changes after every message (streamplace-pride) show as a rainbow.
+   */
   recolor(did: string, color: Rgb | null): void;
 }
 
 /** Looks up handles, avatars and chat colours, remembering each one for the visit. */
 export function createNames(fetchImpl: typeof fetch = fetch, waitMs: number = COLOR_WAIT_MS): Names {
   const known = new Map<string, Promise<Who>>();
+  // colours from Jetstream for people not looked up yet: their first message needn't race their PDS
+  const heard = new Map<string, Rgb | null>();
   const profile = (did: string): Promise<Who> =>
     fetchImpl(`${APPVIEW}/app.bsky.actor.getProfile?actor=${encodeURIComponent(did)}`)
       .then((res) => (res.ok ? res.json() : null))
@@ -287,8 +333,16 @@ export function createNames(fetchImpl: typeof fetch = fetch, waitMs: number = CO
   const names = (did: string) => {
     const was = known.get(did);
     if (was) return was;
+    if (heard.has(did)) {
+      const c = heard.get(did)!;
+      heard.delete(did);
+      const who = profile(did).then((w) => ({ ...w, color: c }));
+      known.set(did, who);
+      return who;
+    }
+    // no record: the default stream.place gives them; a record it couldn't read: unknown
     const color = getPublic(did, CHAT_PROFILE, CHAT_PROFILE_RKEY, fetchImpl).then(
-      (r) => chatColor(r?.color),
+      (r) => (r === null ? defaultColorOf(did) : chatColor(r?.color)),
       () => null,
     );
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -310,7 +364,10 @@ export function createNames(fetchImpl: typeof fetch = fetch, waitMs: number = CO
   return Object.assign(names, {
     recolor(did: string, color: Rgb | null) {
       const who = known.get(did);
-      if (who) known.set(did, who.then((w) => ({ ...w, color })));
+      if (who) return void known.set(did, who.then((w) => ({ ...w, color })));
+      heard.delete(did);
+      heard.set(did, color);
+      if (heard.size > HEARD_MAX) heard.delete(heard.keys().next().value!);
     },
   });
 }
