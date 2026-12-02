@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CHAT, FOLLOW, GATE, HANDLE_MAX, LIVESTREAM, OVERLAY, SCENE, NOBODY, atHandle, avatarUrl, commandOf, createNames, eventFor, jetstreamUrl, listen, resolveActor } from '../src/overlay/chat.js';
+import { CHAT, CHAT_PROFILE, FOLLOW, GATE, HANDLE_MAX, LIVESTREAM, OVERLAY, SCENE, NOBODY, atHandle, avatarUrl, chatColor, commandOf, createNames, eventFor, jetstreamUrl, listen, resolveActor } from '../src/overlay/chat.js';
 import { appsLine, createGate, endedLine, followLine, forecastLine, helloLine, liveLine, petLine, weatherLine } from '../src/overlay/lines.js';
 import { readParams, readWidgets, toSearch, writeWidgets } from '../src/overlay/params.js';
 import { DEFAULT_CONFIG, fromRecord, OVERLAY_NSID, SLOTS, toRecord, WIDGET_HOME, WIDGET_KINDS, withOverrides, type OverlayConfig } from '../src/overlay/config.js';
@@ -23,7 +23,7 @@ const read = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.ur
 
 const STREAMER = 'did:plc:gq4fo3u6tqzzdkjlwzpb23tj';
 const commit = (did: string, collection: string, record: Record<string, unknown>, operation = 'create', rkey = '3m4abc') => ({ kind: 'commit', did, time_us: 1, commit: { operation, collection, rkey, record } });
-const who = (handle: string | null, avatar: string | null = null) => ({ handle, avatar });
+const who = (handle: string | null, avatar: string | null = null) => ({ handle, avatar, color: null });
 
 describe('overlay config and its address', () => {
   it('has no overrides without settings, so the record or the defaults rule', () => {
@@ -234,6 +234,28 @@ describe('the stream', () => {
     expect(eventFor(commit('did:plc:other', 'im.flushing.right.now', { text: 'x', emoji: 'y' }), STREAMER)).toBeNull();
   });
 
+  it("hears anyone's stream.place chat colour change, and only a proper one", () => {
+    const magenta = { red: 255, green: 0, blue: 226 };
+    expect(eventFor(commit('did:plc:a', CHAT_PROFILE, { color: magenta }, 'update', 'self'), STREAMER)).toEqual({ kind: 'chatcolor', did: 'did:plc:a', color: magenta });
+    expect(eventFor(commit('did:plc:a', CHAT_PROFILE, { color: magenta }, 'create', 'self'), STREAMER)).toEqual({ kind: 'chatcolor', did: 'did:plc:a', color: magenta });
+    // a profile without a colour, or its removal, is back to the overlay's own
+    expect(eventFor(commit('did:plc:a', CHAT_PROFILE, { selfLabels: ['bot'] }, 'update', 'self'), STREAMER)).toEqual({ kind: 'chatcolor', did: 'did:plc:a', color: null });
+    expect(eventFor({ kind: 'commit', did: 'did:plc:a', commit: { operation: 'delete', collection: CHAT_PROFILE, rkey: 'self' } }, STREAMER)).toEqual({ kind: 'chatcolor', did: 'did:plc:a', color: null });
+    expect(eventFor(commit('did:plc:a', CHAT_PROFILE, { color: magenta }, 'create', 'other'), STREAMER)).toBeNull();
+  });
+
+  it('takes a chat colour only as three whole numbers from 0 to 255', () => {
+    expect(chatColor({ red: 0, green: 128, blue: 255 })).toEqual({ red: 0, green: 128, blue: 255 });
+    expect(chatColor({ red: 0, green: 128, blue: 255, alpha: 1 })).toEqual({ red: 0, green: 128, blue: 255 });
+    expect(chatColor({ red: 256, green: 0, blue: 0 })).toBeNull();
+    expect(chatColor({ red: -1, green: 0, blue: 0 })).toBeNull();
+    expect(chatColor({ red: 1.5, green: 0, blue: 0 })).toBeNull();
+    expect(chatColor({ red: '255', green: 0, blue: 0 })).toBeNull();
+    expect(chatColor({ red: 255, green: 0 })).toBeNull();
+    expect(chatColor('#ff00e2')).toBeNull();
+    expect(chatColor(undefined)).toBeNull();
+  });
+
   it("hears the streamer's stream start and end, and nobody else's", () => {
     expect(eventFor(commit(STREAMER, LIVESTREAM, { title: ' potatoes all day ', createdAt: 'x' }, 'create', 'r1'), STREAMER)).toEqual({ kind: 'live', rkey: 'r1', title: 'potatoes all day' });
     expect(eventFor(commit(STREAMER, LIVESTREAM, { title: '' }, 'create', 'r1'), STREAMER)).toEqual({ kind: 'live', rkey: 'r1', title: null });
@@ -244,9 +266,9 @@ describe('the stream', () => {
 
   it('asks Jetstream for chat, streams and overlay settings, and follows only when wanted', () => {
     const both = new URL(jetstreamUrl('wss://j.example/subscribe', true, 42));
-    expect(both.searchParams.getAll('wantedCollections')).toEqual([CHAT, LIVESTREAM, OVERLAY, SCENE, GATE, ...RECORD_COLLECTIONS, FOLLOW]);
+    expect(both.searchParams.getAll('wantedCollections')).toEqual([CHAT, LIVESTREAM, OVERLAY, SCENE, GATE, CHAT_PROFILE, ...RECORD_COLLECTIONS, FOLLOW]);
     expect(both.searchParams.get('cursor')).toBe('42');
-    expect(new URL(jetstreamUrl('wss://j.example/subscribe', false)).searchParams.getAll('wantedCollections')).toEqual([CHAT, LIVESTREAM, OVERLAY, SCENE, GATE, ...RECORD_COLLECTIONS]);
+    expect(new URL(jetstreamUrl('wss://j.example/subscribe', false)).searchParams.getAll('wantedCollections')).toEqual([CHAT, LIVESTREAM, OVERLAY, SCENE, GATE, CHAT_PROFILE, ...RECORD_COLLECTIONS]);
   });
 
   it("hears the streamer's own saved settings, and nobody else's", () => {
@@ -313,11 +335,48 @@ describe('the stream', () => {
     expect(await resolveActor('dame.is', fetchImpl)).toBe(STREAMER);
     expect(await resolveActor(STREAMER, fetchImpl)).toBe(STREAMER);
     const names = createNames(fetchImpl);
-    expect(await names('did:plc:a')).toEqual({ handle: '@dame.is', avatar });
-    expect(await names('did:plc:a')).toEqual({ handle: '@dame.is', avatar });
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(await names('did:plc:a')).toEqual({ handle: '@dame.is', avatar, color: null });
+    expect(await names('did:plc:a')).toEqual({ handle: '@dame.is', avatar, color: null });
+    // resolveHandle, then getProfile and the DID document (which names no PDS here) once
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
     const broken = createNames((async () => new Response('nope', { status: 500 })) as unknown as typeof fetch);
     expect(await broken('did:plc:b')).toEqual(NOBODY);
+  });
+
+  const DID = 'did:plc:colourful';
+  const PDS = 'https://pds.example';
+  /** A network where DID has a PDS with a chat profile, after `slowMs`. */
+  const network = (profile: unknown, slowMs = 0) =>
+    vi.fn(async (url: string) => {
+      if (url.includes('getProfile')) return new Response(JSON.stringify({ handle: 'colour.test' }));
+      if (url === `https://plc.directory/${DID}`) return new Response(JSON.stringify({ id: DID, service: [{ id: '#atproto_pds', type: 'AtprotoPersonalDataServer', serviceEndpoint: PDS }] }));
+      if (url.startsWith(`${PDS}/xrpc/com.atproto.repo.getRecord`) && new URL(url).searchParams.get('collection') === CHAT_PROFILE) {
+        if (slowMs) await new Promise((r) => setTimeout(r, slowMs));
+        return profile === null ? new Response(JSON.stringify({ error: 'RecordNotFound' }), { status: 400 }) : new Response(JSON.stringify({ uri: `at://${DID}/${CHAT_PROFILE}/self`, value: profile }));
+      }
+      return new Response('{}', { status: 404 });
+    }) as unknown as typeof fetch;
+
+  it("reads each chatter's stream.place chat colour from their PDS, and keeps it current", async () => {
+    const magenta = { red: 255, green: 0, blue: 226 };
+    const names = createNames(network({ $type: CHAT_PROFILE, color: magenta }));
+    expect(await names(DID)).toEqual({ handle: '@colour.test', avatar: null, color: magenta });
+    names.recolor(DID, { red: 1, green: 2, blue: 3 });
+    expect((await names(DID)).color).toEqual({ red: 1, green: 2, blue: 3 });
+    names.recolor(DID, null);
+    expect(await names(DID)).toEqual({ handle: '@colour.test', avatar: null, color: null });
+    // nobody looked up yet stays unlooked-up
+    names.recolor('did:plc:stranger', magenta);
+    const none = createNames(network(null));
+    expect((await none(DID)).color).toBeNull();
+  });
+
+  it("doesn't hold a message for a slow PDS: the next one gets the colour", async () => {
+    const magenta = { red: 255, green: 0, blue: 226 };
+    const names = createNames(network({ color: magenta }, 60), 10);
+    expect(await names(DID)).toEqual({ handle: '@colour.test', avatar: null, color: null });
+    await new Promise((r) => setTimeout(r, 100));
+    expect((await names(DID)).color).toEqual(magenta);
   });
 });
 

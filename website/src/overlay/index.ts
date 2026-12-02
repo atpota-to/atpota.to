@@ -187,8 +187,8 @@ async function start(): Promise<void> {
   };
 
   if (params.demo) {
-    const dame: Who = { handle: '@dame.is', avatar: null };
-    const demo = [() => helloLine(dame), () => followLine({ handle: '@poe.atpota.to', avatar: null }), () => weatherLine(latest, dame), () => appsLine(latest, dame), () => petLine(dame, true), () => helloLine(dame, true), () => poeLine()];
+    const dame: Who = { handle: '@dame.is', avatar: null, color: null };
+    const demo = [() => helloLine(dame), () => followLine({ handle: '@poe.atpota.to', avatar: null, color: null }), () => weatherLine(latest, dame), () => appsLine(latest, dame), () => petLine(dame, true), () => helloLine(dame, true), () => poeLine()];
     let i = 0;
     const next = () => {
       if (config.poe.show) poe.say(demo[i++ % demo.length]!());
@@ -207,6 +207,10 @@ async function start(): Promise<void> {
   const onEvent = async (e: StreamEvent) => {
     if (e.kind === 'record') return records.changed(e.collection);
     if (e.kind === 'unchat' || e.kind === 'hide') return onscreen?.remove(e.did, e.rkey, e.kind === 'hide');
+    if (e.kind === 'chatcolor') {
+      names.recolor(e.did, e.color);
+      return onscreen?.recolor(e.did, e.color);
+    }
     // the chat box wherever it is: in the layout, or on a screen share's frame (which isn't in config.widgets)
     if (e.kind === 'chat' && onscreen && shown.has('chat') && !skip.has(e.did)) {
       const m = e;

@@ -12,11 +12,16 @@
  * stream.place hides stays hidden here: a message its writer deleted, one the streamer
  * hid (place.stream.chat.gate), and everything from someone the streamer blocks
  * (app.bsky.graph.block in their repo, read every BLOCKS_MS) or told Poe to ignore.
+ *
+ * Names wear the colour their owner picked in stream.place chat (place.stream.chat.profile,
+ * chat.ts), as it is unless it would all but vanish on the box's paper: then it's taken
+ * darker (light theme) or lighter (dark theme) just until it reads. Without one, a name
+ * takes one of the overlay's HUES, the same for that person every time.
  */
 
 import { line } from './records';
 import { listPublic } from './store';
-import type { Who } from './chat';
+import type { Rgb, Who } from './chat';
 
 export const KEEP = 40;
 export const CORNER_SHOWN = 6;
@@ -46,10 +51,64 @@ export function hueOf(did: string): number {
   return h % HUES;
 }
 
+type Theme = 'light' | 'dark';
+type Triple = readonly [number, number, number];
+
+/** The chat box's paper in each theme (tokens.css --paper), which names sit on in every style. */
+export const PAPER: Readonly<Record<Theme, Triple>> = { light: [0xff, 0xfd, 0xf7], dark: [0x27, 0x1f, 0x15] };
+/** A picked colour fainter than this against the paper is nudged until it isn't (WCAG's floor for large text). */
+export const MIN_CONTRAST = 3;
+
+const luminance = (rgb: Triple) => {
+  const [r, g, b] = rgb.map((v) => {
+    const s = v / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
+/** WCAG contrast between two colours, 1 to 21. */
+export function contrast(a: Triple, b: Triple): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** Someone's picked colour as CSS for a theme: theirs exactly when it reads, else the nearest darker (or lighter) one that does. */
+export function readable(c: Rgb, theme: Theme): string {
+  const paper = PAPER[theme];
+  const toward = theme === 'light' ? 0 : 255;
+  let rgb: Triple = [c.red, c.green, c.blue];
+  // twenty steps to black or white, which reads on either paper
+  for (let i = 0; i <= 20 && contrast(rgb, paper) < MIN_CONTRAST; i++) {
+    const t = i / 20;
+    rgb = [c.red, c.green, c.blue].map((v) => Math.round(v + (toward - v) * t)) as unknown as Triple;
+  }
+  return `rgb(${rgb.join(', ')})`;
+}
+
+const hex = (c: Rgb) => [c.red, c.green, c.blue].map((v) => v.toString(16).padStart(2, '0')).join('');
+
+/** A message's name in its writer's chat colour, or back in their hue without one. */
+function paint(li: HTMLElement, color: Rgb | null): void {
+  if (color) {
+    li.style.setProperty('--ov-who-light', readable(color, 'light'));
+    li.style.setProperty('--ov-who-dark', readable(color, 'dark'));
+    li.dataset.color = hex(color);
+    delete li.dataset.hue;
+  } else {
+    li.style.removeProperty('--ov-who-light');
+    li.style.removeProperty('--ov-who-dark');
+    delete li.dataset.color;
+    li.dataset.hue = String(hueOf(li.dataset.did ?? ''));
+  }
+}
+
 export interface OnscreenChat {
   add(m: { did: string; rkey: string; text: string }, who: Who): void;
   /** Its writer deleted it, or the streamer hid it. */
   remove(did: string, rkey: string, forGood?: boolean): void;
+  /** Someone changed their chat colour: their messages on screen take the new one. */
+  recolor(did: string, color: Rgb | null): void;
   /** Accounts whose messages never show (the streamer's ignore list, as DIDs). */
   setSkip(dids: Set<string>): void;
   /** Starts reading the streamer's blocks, and keeps them current. */
@@ -87,7 +146,7 @@ export function mountOnscreenChat(el: HTMLElement, opts: { win?: Window; fetchIm
       li.className = 'ov-chat__msg';
       li.dataset.key = k;
       li.dataset.did = m.did;
-      li.dataset.hue = String(hueOf(m.did));
+      paint(li, who.color);
       if (who.avatar) {
         const img = doc.createElement('img');
         img.className = 'ov-chat__avatar';
@@ -122,6 +181,9 @@ export function mountOnscreenChat(el: HTMLElement, opts: { win?: Window; fetchIm
       if (forGood) hidden.add(k);
       drop((li) => li.dataset.key === k);
     },
+    recolor(did, color) {
+      for (const li of list.children as HTMLCollectionOf<HTMLElement>) if (li.dataset.did === did) paint(li, color);
+    },
     setSkip(dids) {
       skip = dids;
       drop((li) => skip.has(li.dataset.did ?? ''));
@@ -143,7 +205,7 @@ export function mountOnscreenChat(el: HTMLElement, opts: { win?: Window; fetchIm
       let i = 0;
       const next = () => {
         const [handle, text] = DEMO_CHAT[i % DEMO_CHAT.length]!;
-        chat.add({ did: `did:example:${handle}`, rkey: String(i++), text }, { handle: `@${handle}`, avatar: null });
+        chat.add({ did: `did:example:${handle}`, rkey: String(i++), text }, { handle: `@${handle}`, avatar: null, color: null });
       };
       next();
       next();

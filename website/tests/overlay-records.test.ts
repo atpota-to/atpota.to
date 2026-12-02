@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanWidgets, fromRecord, styleFor, toRecord, WIDGET_KINDS, WIDGET_STYLES } from '../src/overlay/config.js';
 import { createLayout } from '../src/overlay/layout.js';
-import { DEMO_CHAT, hueOf, KEEP, mountOnscreenChat, POP_FADE_MS, POP_MS } from '../src/overlay/onscreen.js';
+import { contrast, DEMO_CHAT, hueOf, KEEP, MIN_CONTRAST, mountOnscreenChat, PAPER, POP_FADE_MS, POP_MS, readable } from '../src/overlay/onscreen.js';
 import { readParams, readWidgets, toSearch, writeWidgets } from '../src/overlay/params.js';
 import {
   activityOf,
@@ -250,7 +250,7 @@ describe('the chat on screen', () => {
     const el = doc.querySelector<HTMLElement>('[data-ov-widget="chat"]')!;
     return { el, chat: mountOnscreenChat(el, { fetchImpl: (async () => new Response('{}', { status: 500 })) as unknown as typeof fetch }) };
   };
-  const who = (handle: string) => ({ handle, avatar: null });
+  const who = (handle: string, color: { red: number; green: number; blue: number } | null = null) => ({ handle, avatar: null, color });
 
   it("shows other people's words as text only, once each", () => {
     const { el, chat } = setup();
@@ -296,6 +296,58 @@ describe('the chat on screen', () => {
     expect(el.querySelectorAll('.ov-chat__msg')).toHaveLength(2);
     expect(el.querySelector('.ov-chat__who')!.textContent).toBe(`@${DEMO_CHAT[0]![0]}`);
     chat.demo(false);
+  });
+
+  it("paints names in their stream.place chat colour, and follows a change", () => {
+    const { el, chat } = setup();
+    chat.add({ did: 'did:plc:a', rkey: '1', text: 'hi' }, who('@a', { red: 255, green: 0, blue: 226 }));
+    chat.add({ did: 'did:plc:a', rkey: '2', text: 'again' }, who('@a', { red: 255, green: 0, blue: 226 }));
+    chat.add({ did: 'did:plc:b', rkey: '3', text: 'plain' }, who('@b'));
+    const [a1, a2, b] = [...el.querySelectorAll<HTMLElement>('.ov-chat__msg')];
+    expect(a1!.dataset.color).toBe('ff00e2');
+    expect(a1!.dataset.hue).toBeUndefined();
+    // magenta reads on both papers, so it's theirs exactly
+    expect(a1!.style.getPropertyValue('--ov-who-light')).toBe('rgb(255, 0, 226)');
+    expect(a1!.style.getPropertyValue('--ov-who-dark')).toBe('rgb(255, 0, 226)');
+    expect(b!.dataset.color).toBeUndefined();
+    expect(b!.dataset.hue).toBe(String(hueOf('did:plc:b')));
+    chat.recolor('did:plc:a', { red: 0, green: 0, blue: 0 });
+    expect(a2!.dataset.color).toBe('000000');
+    chat.recolor('did:plc:a', null);
+    expect(a1!.dataset.color).toBeUndefined();
+    expect(a2!.dataset.hue).toBe(String(hueOf('did:plc:a')));
+    expect(a2!.style.getPropertyValue('--ov-who-light')).toBe('');
+    expect(b!.dataset.hue).toBe(String(hueOf('did:plc:b')));
+  });
+
+  it('keeps a picked colour as it is when it reads, and nudges it just enough when it would vanish', () => {
+    const rgb = (css: string) => css.match(/\d+/g)!.map(Number) as [number, number, number];
+    for (const theme of ['light', 'dark'] as const) {
+      for (const c of [{ red: 255, green: 255, blue: 0 }, { red: 0, green: 0, blue: 0 }, { red: 255, green: 255, blue: 255 }, { red: 20, green: 30, blue: 120 }, { red: 233, green: 135, blue: 154 }]) {
+        expect(contrast(rgb(readable(c, theme)), PAPER[theme])).toBeGreaterThanOrEqual(MIN_CONTRAST);
+      }
+    }
+    expect(readable({ red: 26, green: 115, blue: 201 }, 'light')).toBe('rgb(26, 115, 201)');
+    expect(readable({ red: 255, green: 217, blue: 120 }, 'dark')).toBe('rgb(255, 217, 120)');
+    // yellow on cream goes darker, navy on brown lighter, and each keeps its hue's lean
+    const [yr, yg, yb] = rgb(readable({ red: 255, green: 255, blue: 0 }, 'light'));
+    expect(yr).toBe(yg);
+    expect(yr).toBeLessThan(255);
+    expect(yb).toBe(0);
+    const [nr, ng, nb] = rgb(readable({ red: 20, green: 30, blue: 120 }, 'dark'));
+    expect(nb).toBeGreaterThan(nr);
+    expect(nb).toBeGreaterThan(ng);
+  });
+
+  it('uses both theme colours in the stylesheet', () => {
+    const css = read('../src/styles/overlay.css');
+    expect(css).toContain('.ov-chat__msg[data-color] .ov-chat__who { color: var(--ov-who-light); }');
+    expect(css).toContain('html[data-theme="dark"] .ov-chat__msg[data-color] .ov-chat__who { color: var(--ov-who-dark); }');
+    // the paper the colours are measured against is the stylesheet's
+    const tokens = read('../src/styles/tokens.css');
+    const hexOf = (t: readonly number[]) => `#${t.map((v) => v.toString(16).padStart(2, '0')).join('')}`.toUpperCase();
+    expect(tokens).toContain(`--paper: ${hexOf(PAPER.light)};`);
+    expect(tokens).toContain(`--paper: ${hexOf(PAPER.dark)};`);
   });
 });
 
