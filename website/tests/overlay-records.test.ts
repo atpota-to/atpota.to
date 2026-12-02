@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanWidgets, fromRecord, styleFor, toRecord, WIDGET_KINDS, WIDGET_STYLES } from '../src/overlay/config.js';
 import { createLayout } from '../src/overlay/layout.js';
-import { DEMO_CHAT, hueOf, KEEP, mountOnscreenChat, POP_FADE_MS, POP_MS } from '../src/overlay/onscreen.js';
+import { apca, DEMO_CHAT, hueOf, KEEP, MIN_LC, mountOnscreenChat, PAPER, POP_FADE_MS, POP_MS, readable } from '../src/overlay/onscreen.js';
 import { readParams, readWidgets, toSearch, writeWidgets } from '../src/overlay/params.js';
 import {
   activityOf,
@@ -250,7 +250,7 @@ describe('the chat on screen', () => {
     const el = doc.querySelector<HTMLElement>('[data-ov-widget="chat"]')!;
     return { el, chat: mountOnscreenChat(el, { fetchImpl: (async () => new Response('{}', { status: 500 })) as unknown as typeof fetch }) };
   };
-  const who = (handle: string) => ({ handle, avatar: null });
+  const who = (handle: string, color: { red: number; green: number; blue: number } | null = null) => ({ handle, avatar: null, color });
 
   it("shows other people's words as text only, once each", () => {
     const { el, chat } = setup();
@@ -296,6 +296,95 @@ describe('the chat on screen', () => {
     expect(el.querySelectorAll('.ov-chat__msg')).toHaveLength(2);
     expect(el.querySelector('.ov-chat__who')!.textContent).toBe(`@${DEMO_CHAT[0]![0]}`);
     chat.demo(false);
+  });
+
+  it("paints names in their stream.place chat colour, and follows a change", () => {
+    const { el, chat } = setup();
+    chat.add({ did: 'did:plc:a', rkey: '1', text: 'hi' }, who('@a', { red: 255, green: 0, blue: 226 }));
+    chat.add({ did: 'did:plc:a', rkey: '2', text: 'again' }, who('@a', { red: 255, green: 0, blue: 226 }));
+    chat.add({ did: 'did:plc:b', rkey: '3', text: 'plain' }, who('@b'));
+    const [a1, a2, b] = [...el.querySelectorAll<HTMLElement>('.ov-chat__msg')];
+    expect(a1!.dataset.color).toBe('ff00e2');
+    expect(a1!.dataset.hue).toBeUndefined();
+    // a little darker on the cream paper, and lighter on the brown
+    expect(a1!.style.getPropertyValue('--ov-who-light')).toBe(readable({ red: 255, green: 0, blue: 226 }, 'light'));
+    expect(a1!.style.getPropertyValue('--ov-who-dark')).toBe(readable({ red: 255, green: 0, blue: 226 }, 'dark'));
+    expect(b!.dataset.color).toBeUndefined();
+    expect(b!.dataset.hue).toBe(String(hueOf('did:plc:b')));
+    chat.recolor('did:plc:a', { red: 0, green: 0, blue: 0 });
+    expect(a2!.dataset.color).toBe('000000');
+    chat.recolor('did:plc:a', null);
+    expect(a1!.dataset.color).toBeUndefined();
+    expect(a2!.dataset.hue).toBe(String(hueOf('did:plc:a')));
+    expect(a2!.style.getPropertyValue('--ov-who-light')).toBe('');
+    expect(b!.dataset.hue).toBe(String(hueOf('did:plc:b')));
+  });
+
+  it('measures contrast as APCA does', () => {
+    // APCA-W3 0.0.98G-4g's own reference values
+    expect(apca([0, 0, 0], [255, 255, 255])).toBeCloseTo(106.04, 1);
+    expect(apca([255, 255, 255], [0, 0, 0])).toBeCloseTo(-107.88, 1);
+    expect(apca([136, 136, 136], [255, 255, 255])).toBeCloseTo(63.06, 1);
+    expect(apca([255, 255, 255], [136, 136, 136])).toBeCloseTo(-68.54, 1);
+    expect(apca([120, 120, 120], [120, 120, 120])).toBe(0);
+  });
+
+  /** stream.place's default name colours (Material's 500s), some seen picked on the network, and the extremes. */
+  const COLOURS: ReadonlyArray<readonly [number, number, number]> = [
+    [244, 67, 54], [233, 30, 99], [156, 39, 176], [103, 58, 183], [63, 81, 181], [33, 150, 243], [3, 169, 244], [0, 188, 212], [0, 150, 136], [76, 175, 80],
+    [139, 195, 74], [205, 220, 57], [255, 235, 59], [255, 193, 7], [255, 152, 0], [255, 87, 34], [121, 85, 72], [158, 158, 158], [96, 125, 139],
+    [251, 146, 60], [251, 113, 133], [167, 139, 250], [252, 220, 255], [255, 0, 226], [255, 255, 255], [0, 0, 0], [255, 255, 0], [0, 0, 255], [255, 0, 0], [20, 30, 120], [0, 255, 0],
+  ];
+  const rgb = (css: string) => css.match(/\d+/g)!.map(Number) as [number, number, number];
+  const asRgb = ([red, green, blue]: readonly [number, number, number]) => ({ red, green, blue });
+
+  it('makes every colour read on both papers, and keeps one that already does exactly', () => {
+    for (const theme of ['light', 'dark'] as const) {
+      for (const c of COLOURS) {
+        const shown = rgb(readable(asRgb(c), theme));
+        if (Math.abs(apca([...c], PAPER[theme])) >= MIN_LC) expect(shown).toEqual([...c]);
+        else expect(Math.abs(apca(shown, PAPER[theme]))).toBeGreaterThanOrEqual(MIN_LC);
+      }
+    }
+    expect(readable({ red: 63, green: 81, blue: 181 }, 'light')).toBe('rgb(63, 81, 181)');
+    expect(readable({ red: 255, green: 235, blue: 59 }, 'dark')).toBe('rgb(255, 235, 59)');
+  });
+
+  it('moves only as far as it must, the right way, keeping the hue', () => {
+    const hueOfRgb = ([r, g, b]: readonly number[]) => {
+      const [x, y] = [r! - (g! + b!) / 2, (Math.sqrt(3) / 2) * (g! - b!)];
+      return (Math.atan2(y, x) * 180) / Math.PI;
+    };
+    for (const [theme, sign] of [['light', 1], ['dark', -1]] as const) {
+      for (const c of COLOURS) {
+        const before = apca([...c], PAPER[theme]);
+        if (Math.abs(before) >= MIN_LC) continue;
+        const shown = rgb(readable(asRgb(c), theme));
+        // darker on the cream paper, lighter on the brown: same polarity as the text
+        expect(Math.sign(apca(shown, PAPER[theme]))).toBe(sign);
+        // and not much past the target (a little for rounding)
+        expect(Math.abs(apca(shown, PAPER[theme]))).toBeLessThan(MIN_LC + 2);
+        // a coloured name stays near its own hue
+        if (Math.max(...c) - Math.min(...c) > 60 && Math.max(...shown) - Math.min(...shown) > 30) {
+          const d = Math.abs(((hueOfRgb(shown) - hueOfRgb(c) + 540) % 360) - 180);
+          expect(d).toBeLessThan(25);
+        }
+      }
+    }
+    // stream.place's yellow on cream turns gold, its indigo on brown periwinkle
+    expect(readable({ red: 255, green: 235, blue: 59 }, 'light')).toBe('rgb(154, 141, 0)');
+    expect(readable({ red: 63, green: 81, blue: 181 }, 'dark')).toBe('rgb(155, 178, 255)');
+  });
+
+  it('uses both theme colours in the stylesheet', () => {
+    const css = read('../src/styles/overlay.css');
+    expect(css).toContain('.ov-chat__msg[data-color] .ov-chat__who { color: var(--ov-who-light); }');
+    expect(css).toContain('html[data-theme="dark"] .ov-chat__msg[data-color] .ov-chat__who { color: var(--ov-who-dark); }');
+    // the paper the colours are measured against is the stylesheet's
+    const tokens = read('../src/styles/tokens.css');
+    const hexOf = (t: readonly number[]) => `#${t.map((v) => v.toString(16).padStart(2, '0')).join('')}`.toUpperCase();
+    expect(tokens).toContain(`--paper: ${hexOf(PAPER.light)};`);
+    expect(tokens).toContain(`--paper: ${hexOf(PAPER.dark)};`);
   });
 });
 

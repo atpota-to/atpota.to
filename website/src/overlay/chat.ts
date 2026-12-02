@@ -18,12 +18,18 @@
  * widgets (records.ts), any change to the streamer's own flushes, status, vitals or
  * teal.fm plays.
  *
+ * And each chatter's place.stream.chat.profile (at "self"), the colour they picked for their
+ * name in stream.place chat: read from their PDS the first time they speak, and kept current
+ * by Jetstream when they change it. Like the follows, these come for the whole network (a
+ * handful a day) and are used only for people already in the chat.
+ *
  * Chat text is other people's words: Poe only reacts to it (a greeting, a command) and
  * names people by their handle. It reaches the screen only in the chat widget, when the
  * streamer turns it on, and only ever through textContent.
  */
 
 import { RECORD_COLLECTIONS } from './records';
+import { getPublic } from './store';
 
 export const CHAT = 'place.stream.chat.message';
 export const FOLLOW = 'app.bsky.graph.follow';
@@ -34,6 +40,9 @@ export const OVERLAY = 'to.atpota.poe.overlay';
 export const SCENE = 'to.atpota.poe.scene';
 /** The streamer hiding a message in their chat. */
 export const GATE = 'place.stream.chat.gate';
+/** A chatter's own stream.place chat settings, at CHAT_PROFILE_RKEY: the colour of their name. */
+export const CHAT_PROFILE = 'place.stream.chat.profile';
+export const CHAT_PROFILE_RKEY = 'self';
 
 /** Bluesky's us-east hosts share one address, so the fallback is in us-west (as server/atmosphere.ts). */
 export const JETSTREAMS = ['wss://jetstream2.us-east.bsky.network/subscribe', 'wss://jetstream1.us-west.bsky.network/subscribe'] as const;
@@ -53,6 +62,8 @@ export type StreamEvent =
   | { kind: 'unchat'; did: string; rkey: string }
   /** The streamer hid a message in their chat. */
   | { kind: 'hide'; did: string; rkey: string }
+  /** Someone (anyone, anywhere) set, changed or cleared their stream.place chat colour. */
+  | { kind: 'chatcolor'; did: string; color: Rgb | null }
   /** One of the streamer's own records that a record widget shows changed. */
   | { kind: 'record'; collection: string }
   | { kind: 'follow'; did: string }
@@ -66,6 +77,22 @@ export type StreamEvent =
 
 const obj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 
+/** A colour as place.stream.chat.profile has it: each channel a whole number from 0 to 255. */
+export interface Rgb {
+  red: number;
+  green: number;
+  blue: number;
+}
+
+const channel = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 255;
+
+/** The colour in a place.stream.chat.profile record's `color`, or null when it isn't a proper one. */
+export function chatColor(color: unknown): Rgb | null {
+  if (!obj(color)) return null;
+  const { red, green, blue } = color;
+  return channel(red) && channel(green) && channel(blue) ? { red, green, blue } : null;
+}
+
 /** "!weather", "!forecast", "!apps", "!pet", "!poe" at the start of a message (any case); anything else is chat. */
 export function commandOf(text: string): Command | null {
   const m = /^\s*!(weather|forecast|apps|pet|poe)\b/i.exec(text);
@@ -77,6 +104,11 @@ export function eventFor(message: unknown, streamer: string): StreamEvent | null
   if (!obj(message) || message.kind !== 'commit' || typeof message.did !== 'string') return null;
   const commit = message.commit;
   if (!obj(commit) || typeof commit.collection !== 'string') return null;
+  if (commit.collection === CHAT_PROFILE) {
+    if (commit.rkey !== CHAT_PROFILE_RKEY) return null;
+    if (commit.operation === 'delete') return { kind: 'chatcolor', did: message.did, color: null };
+    return obj(commit.record) ? { kind: 'chatcolor', did: message.did, color: chatColor(commit.record.color) } : null;
+  }
   const own = message.did === streamer && (RECORD_COLLECTIONS as readonly string[]).includes(commit.collection);
   if (commit.operation === 'delete') {
     if (commit.collection === CHAT && typeof commit.rkey === 'string') return { kind: 'unchat', did: message.did, rkey: commit.rkey };
@@ -117,6 +149,7 @@ export function jetstreamUrl(host: string, follows: boolean, cursor?: number): s
   url.searchParams.append('wantedCollections', OVERLAY);
   url.searchParams.append('wantedCollections', SCENE);
   url.searchParams.append('wantedCollections', GATE);
+  url.searchParams.append('wantedCollections', CHAT_PROFILE);
   for (const c of RECORD_COLLECTIONS) url.searchParams.append('wantedCollections', c);
   if (follows) url.searchParams.append('wantedCollections', FOLLOW);
   if (cursor !== undefined) url.searchParams.set('cursor', String(cursor));
@@ -224,22 +257,60 @@ export interface Who {
   /** "@handle", or null for an account without a working one. */
   handle: string | null;
   avatar: string | null;
+  /** The colour they picked for their name in stream.place chat, or null for none. */
+  color: Rgb | null;
 }
 
-export const NOBODY: Who = Object.freeze({ handle: null, avatar: null });
+export const NOBODY: Who = Object.freeze({ handle: null, avatar: null, color: null });
 
-/** Looks up handles and avatars, remembering each one for the visit. */
-export function createNames(fetchImpl: typeof fetch = fetch): (did: string) => Promise<Who> {
+/**
+ * How long someone's first message waits for their chat colour (two lookups: their DID
+ * document, then their PDS) before it shows in the overlay's own colour for them. A slow
+ * PDS's answer still arrives, for their next message.
+ */
+export const COLOR_WAIT_MS = 2000;
+
+export interface Names {
+  (did: string): Promise<Who>;
+  /** They changed their chat colour (from Jetstream): later lookups get the new one. */
+  recolor(did: string, color: Rgb | null): void;
+}
+
+/** Looks up handles, avatars and chat colours, remembering each one for the visit. */
+export function createNames(fetchImpl: typeof fetch = fetch, waitMs: number = COLOR_WAIT_MS): Names {
   const known = new Map<string, Promise<Who>>();
-  return (did) => {
-    let who = known.get(did);
-    if (!who) {
-      who = fetchImpl(`${APPVIEW}/app.bsky.actor.getProfile?actor=${encodeURIComponent(did)}`)
-        .then((res) => (res.ok ? res.json() : null))
-        .then((body: unknown) => (obj(body) ? { handle: atHandle(body.handle), avatar: avatarUrl(body.avatar) } : NOBODY))
-        .catch(() => NOBODY);
-      known.set(did, who);
-    }
+  const profile = (did: string): Promise<Who> =>
+    fetchImpl(`${APPVIEW}/app.bsky.actor.getProfile?actor=${encodeURIComponent(did)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: unknown) => (obj(body) ? { handle: atHandle(body.handle), avatar: avatarUrl(body.avatar), color: null } : NOBODY))
+      .catch(() => NOBODY);
+  const names = (did: string) => {
+    const was = known.get(did);
+    if (was) return was;
+    const color = getPublic(did, CHAT_PROFILE, CHAT_PROFILE_RKEY, fetchImpl).then(
+      (r) => chatColor(r?.color),
+      () => null,
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<undefined>((resolve) => {
+      timer = setTimeout(resolve, waitMs, undefined);
+    });
+    const who: Promise<Who> = Promise.all([profile(did), Promise.race([color, late])]).then(([w, c]) => {
+      clearTimeout(timer);
+      if (c !== undefined) return { ...w, color: c };
+      // too slow for this message: the next one gets it, unless Jetstream has said since
+      void color.then((slow) => {
+        if (known.get(did) === who) known.set(did, Promise.resolve({ ...w, color: slow }));
+      });
+      return w;
+    });
+    known.set(did, who);
     return who;
   };
+  return Object.assign(names, {
+    recolor(did: string, color: Rgb | null) {
+      const who = known.get(did);
+      if (who) known.set(did, who.then((w) => ({ ...w, color })));
+    },
+  });
 }
