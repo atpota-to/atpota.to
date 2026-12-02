@@ -38,7 +38,7 @@ import { preloadFaces } from '../scripts/mascot';
 import { paintMoons } from '../scripts/moon';
 import { fetchReading, LIVE_REFRESH_MS, recordsPerSecond, REFRESH_MS, type Reading } from '../scripts/weather';
 import { createNames, listen, NOBODY, resolveActor, type StreamEvent, type Who } from './chat';
-import { DEFAULT_CONFIG, fromRecord, withOverrides, type OverlayConfig } from './config';
+import { DEFAULT_CONFIG, fromRecord, withOverrides, type OverlayConfig, type WidgetKind } from './config';
 import { mountAnisota } from './anisota';
 import { mountOnscreenChat } from './onscreen';
 import { mountRecords } from './records';
@@ -110,6 +110,8 @@ async function start(): Promise<void> {
   let scene: Scene | null = sceneParams.id ? withSceneOverrides(SCENE_DEFAULTS[sceneHint], sceneParams.overrides) : null;
   let skip = new Set<string>();
   let volume = -1;
+  /** The widgets on screen now: the layout's, the scene's frame's, or none (layout.ts). */
+  let shown = new Set<WidgetKind>();
   /** The settings as the scene shows them: without Poe or the widgets, or with Poe on the camera's side. */
   const onScene = (c: OverlayConfig): OverlayConfig => {
     if (!scene) return c;
@@ -122,7 +124,7 @@ async function start(): Promise<void> {
     saved = next;
     config = onScene(next);
     sceneView.show(scene);
-    const shown = layout.apply(config, scene?.kind === 'screenshare' ? scene.frame.widgets : []);
+    shown = layout.apply(config, scene?.kind === 'screenshare' ? scene.frame.widgets : []);
     widgets.showing(shown);
     records.showing(shown);
     poe.setNap(config.nap * 60_000);
@@ -205,7 +207,8 @@ async function start(): Promise<void> {
   const onEvent = async (e: StreamEvent) => {
     if (e.kind === 'record') return records.changed(e.collection);
     if (e.kind === 'unchat' || e.kind === 'hide') return onscreen?.remove(e.did, e.rkey, e.kind === 'hide');
-    if (e.kind === 'chat' && onscreen && config.widgets.some((w) => w.kind === 'chat') && !skip.has(e.did)) {
+    // the chat box wherever it is: in the layout, or on a screen share's frame (which isn't in config.widgets)
+    if (e.kind === 'chat' && onscreen && shown.has('chat') && !skip.has(e.did)) {
       const m = e;
       void names(e.did).then((who) => onscreen.add(m, who));
     }
