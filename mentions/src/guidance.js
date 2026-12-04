@@ -31,6 +31,8 @@ const PREFIXES = {
   website: { kind: 'rule', arenas: ['website'] },
   bluesky: { kind: 'rule', arenas: ['bluesky'] },
   replies: { kind: 'rule', arenas: ['bluesky'] },
+  ideas: { kind: 'rule', arenas: ['free-range'] },
+  'free-range': { kind: 'rule', arenas: ['free-range'] },
 };
 const PREFIX = new RegExp(`^(${Object.keys(PREFIXES).join('|')})\\s*:\\s*(\\S[\\s\\S]*)$`, 'i');
 

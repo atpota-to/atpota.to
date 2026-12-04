@@ -38,9 +38,11 @@ export const ADMIN_DID_HEADER = 'x-atpotato-admin-did';
 const UPSTREAM_TIMEOUT_MS = 20_000;
 const MAX_BODY = 96 * 1024;
 const DID_RE = /^did:(?:plc:[a-z2-7]{24}|web:[a-zA-Z0-9.-]{1,253})$/;
-const SLOTS = new Set(['life', 'operator-dm-life', 'self', 'operator-notes', 'person']);
+const SLOTS = new Set(['life', 'operator-dm-life', 'self', 'interests', 'operator-notes', 'person']);
 const MEMORY_ACTIONS = new Set(['read', 'add', 'edit', 'remove', 'remove-archived']);
-const SHARED_SCOPES: Record<string, string> = { life: 'poe-life', 'operator-dm-life': 'poe-operator-dm-life', self: 'poe-self' };
+const SHARED_SCOPES: Record<string, string> = {
+  life: 'poe-life', 'operator-dm-life': 'poe-operator-dm-life', self: 'poe-self', interests: 'poe-interests',
+};
 /** What Poe didn't say, by kind, and the verdicts an admin can give each (REVIEW_VERDICTS in mentions/src/db.js). */
 export const OUTCOME_VERDICTS: Record<string, readonly string[]> = {
   gated: ['should_have_answered', 'good_call'],

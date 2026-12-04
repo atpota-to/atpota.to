@@ -33,6 +33,7 @@ import { handleDraftCall, receiveDraftDone, previewFor, sendOutbox } from './dis
 import { handleAdmin } from './admin.js';
 import { GuidanceError, getGuidance, guidanceForAgent, retireGuidance } from './guidance.js';
 import { proposeGuidance } from './guidance-proposals.js';
+import { handleIdeaCall, receiveWanderDone, sendIdeas } from './free-range.js';
 import { logMemoryVersion, validateLog } from './memory-log.js';
 
 // A whole issue of the dispatch, as markdown, is the biggest thing sent here.
@@ -543,6 +544,30 @@ export function startCallbackServer({ stats }) {
       }
       send(res, result.status, result.body);
       sendOutbox().catch((err) => logger.error('dispatch DM failed', { error: err.message }));
+      return;
+    }
+
+    // A post Poe suggests from a wander or a DM (free-range.js), told apart by
+    // freeRangeIdea, and a wander's last word, by freeRangeDone. Stored and DMed,
+    // never posted here: only the operator's yes posts one.
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.hasOwn(parsed, 'freeRangeIdea')) {
+      let result;
+      try { result = await handleIdeaCall(parsed); }
+      catch (err) {
+        logger.error('free range idea failed', { error: err.message });
+        return send(res, 500, { error: 'InternalError' });
+      }
+      return send(res, result.status, result.body);
+    }
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.hasOwn(parsed, 'freeRangeDone')) {
+      let result;
+      try { result = receiveWanderDone(parsed); }
+      catch (err) {
+        logger.error('free range done failed', { error: err.message });
+        return send(res, 500, { error: 'InternalError' });
+      }
+      send(res, result.status, result.body);
+      sendIdeas().catch((err) => logger.error('free range DM failed', { error: err.message }));
       return;
     }
 

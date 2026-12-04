@@ -40,7 +40,7 @@ test('lessons and style notes are copied into guidance once, lessons keeping the
   const lesson = db.getLesson(900);
   assert.equal(lesson.text, 'no faces in long replies');
   assert.equal(lesson.rkey, 'rk900', 'its published record stays linked');
-  assert.equal(lesson.arenas, 'bluesky,website,weather,dispatch');
+  assert.equal(lesson.arenas, 'bluesky,website,weather,dispatch,free-range');
   const style = db.db.prepare(`SELECT * FROM guidance WHERE legacy LIKE 'style:%'`).all();
   assert.equal(style.length, 1);
   assert.equal(style[0].kind, 'style');
@@ -49,7 +49,7 @@ test('lessons and style notes are copied into guidance once, lessons keeping the
 });
 
 test('DM prefixes name the kind and arenas; everything else is not guidance', () => {
-  assert.deepEqual(guidance.parseGuidanceDm('style: keep it short'), { kind: 'style', arenas: ['bluesky', 'website', 'weather', 'dispatch'], text: 'keep it short' });
+  assert.deepEqual(guidance.parseGuidanceDm('style: keep it short'), { kind: 'style', arenas: ['bluesky', 'website', 'weather', 'dispatch', 'free-range'], text: 'keep it short' });
   assert.deepEqual(guidance.parseGuidanceDm('Dispatch:  lead with the weather link'), { kind: 'rule', arenas: ['dispatch'], text: 'lead with the weather link' });
   assert.deepEqual(guidance.parseGuidanceDm('replies: answer the question first').arenas, ['bluesky']);
   assert.equal(guidance.parseGuidanceDm('what is the dispatch: about?'), null);

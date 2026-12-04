@@ -40,6 +40,7 @@ bluesky mention ──► droplet ──► bot  POST /bluesky/mention ──►
 site chat       ──► website  /api/poe ──► bot  POST /website/chat ──► streamed answer ──► the chat panel
 weather moment  ──► droplet ──► bot  POST /weather/moment ──► draft or skip ──► droplet ──► post on bluesky
 dispatch due    ──► droplet ──► bot  POST /dispatch/draft  ──► saved draft   ──► droplet ──► DM with a preview
+wander due      ──► droplet ──► bot  POST /free-range/wander ──► post ideas  ──► droplet ──► DM, posted on a yes
 ```
 
 - **Poe can't post.** The bot has no atproto credential and no write tool. It

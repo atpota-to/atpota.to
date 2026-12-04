@@ -1138,6 +1138,51 @@ A lookup that fails (the AppView, DNS, the history) leaves the post with nobody 
 tag, and the moment goes to Poe as before. `weatherMaxTags: 0` in `gates.json` turns
 tagging off without a deploy.
 
+## Free range: Poe's own post ideas (`FREE_RANGE`)
+
+Poe wanders the Atmosphere on its own a couple of times a day and suggests posts
+about whatever it finds worth saying (`src/free-range.js`, the agent's
+`channels/free-range.ts` and `skills/free-range.md`). Nothing it suggests is posted
+until an operator says yes.
+
+1. At each hour in `FREE_RANGE_HOURS_UTC` (or when an operator DMs `wander`, or
+   `wander: <a nudge>`), the droplet asks the agent on `POST /free-range/wander`. The
+   request carries Poe's recent ideas and what became of each: posted (with its
+   likes, reposts, replies and quotes so far), declined (with whatever the operator
+   said with the no), or left unanswered.
+2. Poe reads its interests notebook, looks around (Bluesky search, Aturi's trends
+   and lexicon tools, the weather, the web) and suggests up to
+   `FREE_RANGE_IDEAS_PER_WANDER` posts with `suggest_post`. Each suggestion comes to
+   the callback URL as `{ wanderId, freeRangeIdea }` and is checked here: it fits a
+   post, has no links or markdown in its text, tags at most three accounts (each
+   looked up), and quotes a post that exists or links a public https page, not both.
+   A failed check goes back to Poe with the reason.
+3. Each idea is DMed to the operator on its own, numbered (`idea #12`), with exactly
+   what would go out: the text, the quoted post, the link card, who it tags, and
+   Poe's note on why.
+4. The operator answers `yes` or `no` (a bare answer counts only when the idea was
+   the last thing Poe said; otherwise `yes 12` / `no 12`). `no, <why>` keeps the why,
+   and Poe hears it next time. Anything else goes to Poe as a normal DM: asked to
+   change an idea, it calls `suggest_post` with `revises`, and the new version
+   appears under its reply.
+5. A yes posts it from Poe's account. The kill switch, a nap and stage below 4 stop
+   it, as they stop every post.
+
+A wander is skipped while `FREE_RANGE_MAX_OPEN` ideas are waiting on an answer, so
+ideas never pile up. An idea nobody answers expires after
+`FREE_RANGE_IDEA_TTL_HOURS`.
+
+Poe's interests notebook (`bot/agent/memory/interests.ts`) is its own: it writes it
+during wanders and in operator DMs, and nobody else needs to. Because the timeline
+shapes it, it is never recalled in a public reply. It is on the admin page, in the
+backup log, and in the weekly memory digest, and "forget me" scrubs it too. Standing
+guidance for free range is an `ideas:` DM, or the "post ideas" arena on the admin
+page; style notes and lessons kept for every public arena apply to it as well.
+
+To try it, set `FREE_RANGE=ask`, restart, and DM Poe `wander`. `FREE_RANGE=on` adds
+the schedule. Nothing changes in nginx: the agent answers on the callback URL the
+weather and the dispatch already use.
+
 ## Poe's profile look (`PROFILE_LOOK`)
 
 Poe's avatar and banner change with the sky over New York (`src/profile-look.js`).

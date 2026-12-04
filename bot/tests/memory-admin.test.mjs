@@ -191,11 +191,11 @@ test("the overview shows every shared slot, each operator's notes, and the journ
   await journal.updateArchive(keys.slotKey("life", "poe-life"), signal, (a) => journal.fileNotes(a, ["[2026-09-01] old storm"]));
   const { slots } = await admin.runAdminCall({ action: "overview", by: ADMIN, operators: [OPERATOR, OPERATOR] }, signal);
   assert.deepEqual(slots.map((s) => `${s.slot}:${s.scope}`),
-    ["life:poe-life", "operator-dm-life:poe-operator-dm-life", "self:poe-self", `operator-notes:${OPERATOR}`]);
+    ["life:poe-life", "operator-dm-life:poe-operator-dm-life", "self:poe-self", "interests:poe-interests", `operator-notes:${OPERATOR}`]);
   const life = slots[0];
   assert.match(life.notes.at(-1).text, /watched a storm/);
   assert.deepEqual(life.archive, [{ month: "2026-09", notes: ["[2026-09-01] old storm"], summary: null }]);
-  assert.match(slots[3].notes[0].text, /likes short answers/);
+  assert.match(slots[4].notes[0].text, /likes short answers/);
   assert.ok(life.about.length > 0);
 
   const after = await admin.runAdminCall({ action: "remove-archived", by: ADMIN, slot: "life", month: "2026-09", text: "[2026-09-01] old storm" }, signal);
@@ -220,6 +220,8 @@ test("forget wipes the person's notes and every journal note naming them, archiv
     await admin.runAdminCall({ action: "add", by: ADMIN, slot: "person", did, text: "builds labelers" }, signal);
     await admin.runAdminCall({ action: "add", by: ADMIN, slot: "life", text: "dave.example.com showed me a labeler" }, signal);
     await admin.runAdminCall({ action: "add", by: ADMIN, slot: "life", text: "a quiet afternoon" }, signal);
+    await admin.runAdminCall({ action: "add", by: ADMIN, slot: "interests", text: "dave.example.com's labelers" }, signal);
+    await admin.runAdminCall({ action: "add", by: ADMIN, slot: "interests", text: "lexicons for games" }, signal);
     const lifeKey = keys.slotKey("life", "poe-life");
     await journal.updateArchive(lifeKey, signal, (a) => {
       journal.fileNotes(a, ["[2026-09-02] met @dave.example.com", "[2026-09-03] nobody in particular"]);
@@ -229,7 +231,10 @@ test("forget wipes the person's notes and every journal note naming them, archiv
     });
     const result = await admin.forgetEverywhere(did, "dave.example.com", signal);
     assert.equal(result.hadNotes, true);
-    assert.equal(result.journalNotesRemoved, 2);
+    assert.equal(result.journalNotesRemoved, 3);
+    const interests = (await memory.readNotes(keys.slotKey("interests", "poe-interests"), signal)).map((n) => n.text).join("\n");
+    assert.doesNotMatch(interests, /dave/);
+    assert.match(interests, /lexicons for games/);
     assert.deepEqual(await memory.readNotes(keys.slotKey("person", personScope(did)), signal), []);
     const life = (await memory.readNotes(lifeKey, signal)).map((n) => n.text).join("\n");
     assert.doesNotMatch(life, /dave/);

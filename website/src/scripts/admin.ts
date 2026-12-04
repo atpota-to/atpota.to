@@ -20,7 +20,7 @@ export const POE_ADMIN_LXM = 'to.atpota.poe.admin';
 export const ADMIN_TOKEN_LIFETIME_S = 300;
 const SIGNIN_EVENT = 'account:signin';
 const TOKEN_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
-export const ARENAS = ['bluesky', 'website', 'weather', 'dispatch', 'operator-dm'] as const;
+export const ARENAS = ['bluesky', 'website', 'weather', 'dispatch', 'free-range', 'operator-dm'] as const;
 const KINDS = ['rule', 'style', 'lesson'] as const;
 
 export const ADMIN_COPY = {
@@ -155,13 +155,15 @@ export class AdminApi {
 const SLOT_LABELS: Record<string, string> = {
   life: "poe's life journal",
   'operator-dm-life': "poe's DM journal",
+  interests: "poe's interests notebook",
   self: 'what poe knows about itself',
   'operator-notes': 'notes about',
   person: 'notes about',
 };
 
 const ARENA_LABELS: Record<string, string> = {
-  bluesky: 'bluesky replies', website: 'website chat', weather: 'weather posts', dispatch: 'the dispatch', 'operator-dm': 'DMs',
+  bluesky: 'bluesky replies', website: 'website chat', weather: 'weather posts', dispatch: 'the dispatch',
+  'free-range': 'post ideas', 'operator-dm': 'DMs',
 };
 
 export const OUTCOME_KINDS = ['gated', 'refused', 'declined', 'fallback', 'weather'] as const;

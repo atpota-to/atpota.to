@@ -69,6 +69,7 @@ const ARENA_NAMES: Record<Arena, string> = {
   website: "the chat on atpota.to",
   weather: "your weather posts",
   dispatch: "writing poe's atmosphere dispatch",
+  "free-range": "the posts you suggest while wandering",
   "operator-dm": "your private DMs with the people who run you",
 };
 

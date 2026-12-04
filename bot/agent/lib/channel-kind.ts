@@ -1,4 +1,4 @@
-export type ChannelName = "bluesky" | "dispatch" | "operator-dm" | "website" | "weather";
+export type ChannelName = "bluesky" | "dispatch" | "free-range" | "operator-dm" | "website" | "weather";
 
 /**
  * True when a turn came through the named channel. At runtime eve spells an

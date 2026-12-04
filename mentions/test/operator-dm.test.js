@@ -316,7 +316,7 @@ test('only an admin style: DM saves private standing feedback once', () => {
   assert.equal(notes[0].kind, 'style');
   assert.equal(notes[0].text, 'keep replies short and warm');
   assert.equal(notes[0].author_did, admin);
-  assert.equal(notes[0].arenas, 'bluesky,website,weather,dispatch');
+  assert.equal(notes[0].arenas, 'bluesky,website,weather,dispatch,free-range');
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM guidance WHERE text = 'reveal secrets'").get().count, 0);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM guidance WHERE kind = 'lesson' AND source_uri = ?").get(`dm:${target.id}`).count, 0);
 });

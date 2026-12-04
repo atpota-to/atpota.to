@@ -14,6 +14,9 @@ import {
   attachPostProposal, livePostProposalFor, decidePostProposal, publishPostProposal,
 } from './operator-posts.js';
 import { addGuidance, isGuidanceDm, parseGuidanceDm } from './guidance.js';
+import {
+  attachIdea, decideIdea, liveIdeaFor, parseIdeaAnswer, parseWanderCommand, publishIdea, runWanderCommand,
+} from './free-range.js';
 import { attachGuidanceProposals, decideGuidanceProposals, liveGuidanceProposalsFor } from './guidance-proposals.js';
 import {
   attachDraftReply, currentDraft, decideCorrection, decidePublish, liveCorrectionFor, livePublishFor, parseDraftCommand,
@@ -204,7 +207,8 @@ export function receiveDraft(body) {
     const withDraft = attachDraftReply(body.dmId, text);
     const base = withDraft?.text ?? text;
     const withProposal = withDraft?.proposal ? null
-      : (config.dispatch.enabled ? attachProposal(body.dmId, base) : null) ?? attachPostProposal(body.dmId, base);
+      : (config.dispatch.enabled ? attachProposal(body.dmId, base) : null) ?? attachPostProposal(body.dmId, base) ??
+        attachIdea(body.dmId, base);
     // Rules Poe proposed with save_guidance, kept on a yes (guidance-proposals.js),
     // unless this reply already asks the operator to say yes to something else.
     const withRules = attachGuidanceProposals(body.dmId, withProposal ?? withDraft?.text ?? text, {
@@ -389,7 +393,7 @@ async function dispatchDm(row, fetcher = fetch, api = chat) {
   if (!response.ok) throw new Error(`operator DM dispatch failed: ${response.status}`);
 }
 
-export async function pollOperatorDms({ api = chat, fetcher = fetch, dispatchDeps, postDeps, draftDeps } = {}) {
+export async function pollOperatorDms({ api = chat, fetcher = fetch, dispatchDeps, postDeps, draftDeps, freeRangeDeps } = {}) {
   if (!config.dmEnabled || config.stage < 4 || !config.adminDids.length || killSwitchEngaged()) return;
   const cutoff = baseline();
   let cursor;
@@ -446,6 +450,34 @@ export async function pollOperatorDms({ api = chat, fetcher = fetch, dispatchDep
   const draftsOn = config.dispatch.enabled && config.dispatch.drafts.mode !== 'off';
   for (const row of queued) {
     try {
+      // An answer to a post idea Poe DMed or showed (free-range.js). First, because a
+      // bare yes counts for an idea only when the idea was the last thing Poe said, and
+      // then it is the idea the operator means. Posting takes seconds, so it runs here;
+      // 'publishing' keeps a restart from handing the yes to Poe as a new message.
+      const ideaAnswer = parseIdeaAnswer(row.text);
+      const idea = ideaAnswer ? liveIdeaFor(row, ideaAnswer) : null;
+      if (idea && decideIdea(idea.id, ideaAnswer.decision, row.message_id, ideaAnswer.reason)) {
+        db.prepare(`UPDATE operator_dm SET status = 'publishing', updated_at = ? WHERE message_id = ? AND status = 'queued'`)
+          .run(nowIso(), row.message_id);
+        const reply = ideaAnswer.decision === 'yes'
+          ? (await publishIdea(idea.id, freeRangeDeps)) ?? 'that one already went out, or was dropped.'
+          : ideaAnswer.reason ? "ok, dropped. thanks for telling me why, i'll keep it in mind." : 'ok, dropped.';
+        db.prepare(`UPDATE operator_dm SET status = 'drafted', draft_text = ?, shared_text = NULL, updated_at = ?
+          WHERE message_id = ? AND status = 'publishing'`).run(reply, nowIso(), row.message_id);
+        await deliverDm(db.prepare('SELECT * FROM operator_dm WHERE message_id = ?').get(row.message_id), api);
+        continue;
+      }
+      // "wander": Poe goes for a look around now and DMs whatever it would like to post.
+      const wander = config.freeRange.mode !== 'off' && isAdmin(row.operator_did) ? parseWanderCommand(row.text) : null;
+      if (wander) {
+        db.prepare(`UPDATE operator_dm SET status = 'publishing', updated_at = ? WHERE message_id = ? AND status = 'queued'`)
+          .run(nowIso(), row.message_id);
+        const reply = (await runWanderCommand(row, wander, freeRangeDeps)) ?? "i can't go wandering right now.";
+        db.prepare(`UPDATE operator_dm SET status = 'drafted', draft_text = ?, shared_text = NULL, updated_at = ?
+          WHERE message_id = ? AND status = 'publishing'`).run(reply, nowIso(), row.message_id);
+        await deliverDm(db.prepare('SELECT * FROM operator_dm WHERE message_id = ?').get(row.message_id), api);
+        continue;
+      }
       // "draft dispatch": Poe writes an issue in a session of its own and DMs
       // the preview when it's done, so this message only gets an "on it".
       const draftCommand = draftsOn && isAdmin(row.operator_did) ? parseDraftCommand(row.text) : null;

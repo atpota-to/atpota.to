@@ -49,6 +49,7 @@ const SHARED_SCOPES = {
   life: "poe-life",
   "operator-dm-life": "poe-operator-dm-life",
   self: "poe-self",
+  interests: "poe-interests",
 } as const;
 /**
  * The dispatch notes slot of 2026-11-02 morning, before guidance: no longer a
@@ -59,7 +60,7 @@ const LEGACY_DISPATCH_NOTES = { slot: "dispatch-notes", scope: "poe-dispatch-not
 const JOURNALS = new Set<string>(["life", "operator-dm-life"]);
 
 const Did = z.string().regex(/^did:(?:plc:[a-z2-7]{24}|web:[a-zA-Z0-9._:%-]{1,253})$/);
-const Slot = z.enum(["life", "operator-dm-life", "self", "operator-notes", "person"]);
+const Slot = z.enum(["life", "operator-dm-life", "self", "interests", "operator-notes", "person"]);
 type SlotName = z.infer<typeof Slot>;
 const Where = { slot: Slot, did: Did.optional(), by: Did };
 const NoteText = z.string().trim().min(1).max(2000);
@@ -334,6 +335,17 @@ export async function forgetEverywhere(did: string, handle: string | null, signa
     });
     removed += fromArchive;
   }
+  // The interests notebook is written while reading the timeline, so it may name them too.
+  let fromInterests = 0;
+  await changeNotes(placeOf("interests", undefined), "forget", signal, ({ lastIndex, notes: current }) => {
+    const kept = current.filter((n) => !mentions(n.text, did, handle));
+    fromInterests = current.length - kept.length;
+    return { lastIndex, notes: kept };
+  }).catch((err) => {
+    fromInterests = 0;
+    console.error("forget: interests not scrubbed", err instanceof Error ? err.name : "unknown");
+  });
+  removed += fromInterests;
   return { ...notes, journalNotesRemoved: removed };
 }
 

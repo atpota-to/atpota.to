@@ -1291,7 +1291,7 @@ export function publicPage(url) {
  * each hop must be a public https page too, so a link can't bounce the droplet to
  * an address of its own.
  */
-async function fetchPublicPage(url) {
+export async function fetchPublicPage(url) {
   let at = url;
   for (let hop = 0; hop < 4; hop++) {
     if (!publicPage(at)) throw new Error('not a public https page');
