@@ -351,9 +351,9 @@ db.exec(`
 `);
 
 /** Where guidance can apply: the agent's arenas (bot/agent/lib/memory-access.ts). */
-export const GUIDANCE_ARENAS = ['bluesky', 'website', 'weather', 'dispatch', 'operator-dm'];
+export const GUIDANCE_ARENAS = ['bluesky', 'website', 'weather', 'dispatch', 'free-range', 'operator-dm'];
 /** Everywhere Poe speaks in public. Lessons and style notes apply here unless narrowed. */
-export const PUBLIC_ARENAS = ['bluesky', 'website', 'weather', 'dispatch'];
+export const PUBLIC_ARENAS = ['bluesky', 'website', 'weather', 'dispatch', 'free-range'];
 
 /** Copy lessons and style notes in, once each. Runs at startup; safe to run again. */
 export function migrateGuidance() {
@@ -385,6 +385,35 @@ export function migrateGuidance() {
   }
 }
 migrateGuidance();
+
+/**
+ * Free range (free-range.js) arrived on 2026-12-04, after many lessons and style notes
+ * were kept for every public arena of the time. Those that still apply everywhere in
+ * public apply to Poe's free-range posts too. Once: an operator who narrows one later
+ * keeps their choice.
+ */
+export function widenGuidanceForFreeRange() {
+  db.exec(`CREATE TABLE IF NOT EXISTS db_chores (chore TEXT PRIMARY KEY, done_at TEXT NOT NULL)`);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const claimed = db.prepare(`INSERT OR IGNORE INTO db_chores (chore, done_at) VALUES ('guidance:free-range', ?)`)
+      .run(new Date().toISOString()).changes > 0;
+    if (claimed) {
+      const old = ['bluesky', 'website', 'weather', 'dispatch'];
+      for (const g of db.prepare(`SELECT id, arenas FROM guidance WHERE kind IN ('lesson', 'style')`).all()) {
+        const arenas = g.arenas.split(',');
+        if (old.every((a) => arenas.includes(a)) && !arenas.includes('free-range')) {
+          db.prepare('UPDATE guidance SET arenas = ? WHERE id = ?').run([...arenas, 'free-range'].join(','), g.id);
+        }
+      }
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+widenGuidanceForFreeRange();
 
 export const nowIso = () => new Date().toISOString();
 

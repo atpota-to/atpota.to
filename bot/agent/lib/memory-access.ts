@@ -1,6 +1,7 @@
 import { defaultNamespace, type MemoryNamespaceContext } from "eve/memory";
 import { isChannelKind } from "./channel-kind";
 import { DISPATCH_AUTHENTICATOR } from "./dispatch-draft";
+import { FREE_RANGE_AUTHENTICATOR } from "./free-range";
 import { WEATHER_AUTHENTICATOR } from "./weather-post";
 import { isWebsiteTurn, signedInVisitor } from "./website";
 
@@ -23,10 +24,10 @@ import { isWebsiteTurn, signedInVisitor } from "./website";
  *             turn without a DID)
  *   person    someone whose DID was verified (a signed post, a website sign-in)
  *   operator  one of the people who run Poe (an admin's post, an operator DM)
- *   service   the droplet's own sessions (drafting the dispatch, the weather)
+ *   service   the droplet's own sessions (drafting the dispatch, the weather, a wander)
  */
 
-export const ARENAS = ["bluesky", "website", "operator-dm", "dispatch", "weather"] as const;
+export const ARENAS = ["bluesky", "website", "operator-dm", "dispatch", "weather", "free-range"] as const;
 export type Arena = typeof ARENAS[number];
 export const TRUSTS = ["stranger", "person", "operator", "service"] as const;
 export type Trust = typeof TRUSTS[number];
@@ -90,6 +91,11 @@ export function callerOf(ctx: TurnContext): Caller {
     return { arena: "weather", trust: "service", did: null };
   }
 
+  if (isChannelKind(kind, "free-range") && caller?.authenticator === FREE_RANGE_AUTHENTICATOR &&
+      caller.principalType === "service") {
+    return { arena: "free-range", trust: "service", did: null };
+  }
+
   return NOBODY;
 }
 
@@ -117,7 +123,7 @@ export const MEMORY_ACCESS = {
   },
   life: {
     about: "Poe's journal of what it experienced in public",
-    recall: { bluesky: ANY, website: ["stranger", "person"], "operator-dm": ["operator"] },
+    recall: { bluesky: ANY, website: ["stranger", "person"], "operator-dm": ["operator"], "free-range": ["service"] },
     write: { bluesky: ANY, website: ["person"] },
   },
   "operator-dm-life": {
@@ -129,6 +135,11 @@ export const MEMORY_ACCESS = {
     about: "one operator's preferences and ongoing work, by DID",
     recall: { "operator-dm": ["operator"] },
     write: { "operator-dm": ["operator"] },
+  },
+  interests: {
+    about: "Poe's own notebook of interests and taste, kept while it wanders",
+    recall: { "free-range": ["service"], "operator-dm": ["operator"] },
+    write: { "free-range": ["service"], "operator-dm": ["operator"] },
   },
   self: {
     about: "lasting facts about Poe, safe to recall in public",

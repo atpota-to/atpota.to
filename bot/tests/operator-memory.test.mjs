@@ -123,7 +123,7 @@ const drafting = (kind = "channel:dispatch", authenticator = "atpotato-droplet-d
 });
 
 test("the drafting session sees no operator notes or DM journal", () => {
-  for (const file of ["operator-notes", "operator-dm-life", "person"]) {
+  for (const file of ["operator-notes", "operator-dm-life", "person", "interests"]) {
     assert.equal(loadSlot(file).scope(drafting()), null, file);
   }
 });
@@ -231,6 +231,13 @@ const CALLERS = {
   "weather/service": { channel: { kind: "channel:weather" }, session: { auth: { current: {
     authenticator: "atpotato-droplet-weather", principalType: "service", principalId: "atpotato-weather-watch",
     attributes: { momentId: "m1", kind: "storm" } } } } },
+  "free-range/service": { channel: { kind: "channel:free-range" }, session: { auth: { current: {
+    authenticator: "atpotato-droplet-free-range", principalType: "service", principalId: "atpotato-free-range",
+    attributes: { wanderId: "fr-2026-12-04T15" } } } } },
+  // A wander's authenticator on another channel is nobody.
+  "none/free-range-elsewhere": { channel: { kind: "channel:weather" }, session: { auth: { current: {
+    authenticator: "atpotato-droplet-free-range", principalType: "service", principalId: "atpotato-free-range",
+    attributes: { wanderId: "fr-2026-12-04T15" } } } } },
   // Nobody: a forged DM, another channel's authenticator, an unknown channel.
   "none/forged-dm": (() => { const ctx = dm(); ctx.session.auth.current.attributes.operatorDid = otherDid; return ctx; })(),
   "none/wrong-authenticator": drafting("channel:dispatch", "atpotato-droplet-dm"),

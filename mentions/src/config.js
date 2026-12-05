@@ -411,6 +411,41 @@ function parseProfileLook() {
   };
 }
 
+// --- free range ------------------------------------------------------------
+// Poe wandering the Atmosphere on its own and suggesting posts of any kind
+// (free-range.js): it reads the timeline, the weather and whatever catches its
+// eye, keeps a notebook of its own interests, and proposes a post or two. Every
+// one is DMed to the operator and goes out only on their yes.
+//   on   Poe wanders at FREE_RANGE_HOURS_UTC each day, and when asked in a DM
+//   ask  Poe wanders only when an operator DMs "wander"
+//   off  nothing runs, and "wander" in a DM goes to Poe as plain words
+// Needs OPERATOR_DM_ENABLED and stage 4, like every DM the droplet starts.
+function parseFreeRange() {
+  const mode = opt('FREE_RANGE', 'off').toLowerCase();
+  if (!['off', 'ask', 'on'].includes(mode)) throw new Error(`FREE_RANGE must be off, ask or on, got ${mode}`);
+  const hours = opt('FREE_RANGE_HOURS_UTC', '15,21').split(',').map((h) => h.trim()).filter(Boolean).map(Number);
+  if (!hours.length || hours.some((h) => !Number.isInteger(h) || h < 0 || h > 23)) {
+    throw new Error(`FREE_RANGE_HOURS_UTC must be hours 0 to 23, comma-separated, got ${opt('FREE_RANGE_HOURS_UTC', '')}`);
+  }
+  const ideasPerWander = num('FREE_RANGE_IDEAS_PER_WANDER', 2);
+  const maxOpen = num('FREE_RANGE_MAX_OPEN', 4);
+  for (const [name, v] of [['FREE_RANGE_IDEAS_PER_WANDER', ideasPerWander], ['FREE_RANGE_MAX_OPEN', maxOpen]]) {
+    if (!Number.isInteger(v) || v < 1 || v > 10) throw new Error(`${name} must be 1 to 10, got ${v}`);
+  }
+  return {
+    mode,
+    hours: [...new Set(hours)].sort((a, b) => a - b),
+    // Ideas one wander may DM; a wander is skipped while this many are waiting on an answer.
+    ideasPerWander,
+    maxOpen,
+    // An idea nobody answered in this long is dropped, and Poe hears it went unanswered.
+    ideaTtlMs: num('FREE_RANGE_IDEA_TTL_HOURS', 36) * 3600 * 1000,
+    // A wandering turn that hasn't finished in this long is settled with what it suggested.
+    turnTimeoutMs: num('FREE_RANGE_TIMEOUT_MS', 1800000),
+    tickMs: Math.max(num('FREE_RANGE_TICK_MS', 120000), 30000),
+  };
+}
+
 export function isAdmin(did) {
   return typeof did === 'string' && config.adminDids.includes(did);
 }
@@ -479,4 +514,5 @@ export const config = {
   dispatch: parseDispatch(),
   weather: parseWeatherPosts(),
   profileLook: parseProfileLook(),
+  freeRange: parseFreeRange(),
 };

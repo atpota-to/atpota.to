@@ -53,6 +53,7 @@ const LABELS = {
   life: 'my journal',
   'operator-dm-life': 'my DM journal',
   self: 'things about me',
+  interests: 'my interests notebook',
   'dispatch-notes': 'dispatch notes',
 };
 

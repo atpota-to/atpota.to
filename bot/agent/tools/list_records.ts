@@ -53,6 +53,13 @@ function callerAddress(ctx: { session: { id: string; auth: { initiator?: Caller;
         return { sessionId };
       throw new Error("list_records requires an authenticated caller");
     }
+    // A wander (channels/free-range.ts), on the session budget.
+    if (caller?.authenticator === "atpotato-droplet-free-range") {
+      const wanderId = caller.attributes?.wanderId;
+      if (caller.principalType === "service" && typeof wanderId === "string" && /^fr-[A-Za-z0-9-]{4,40}$/.test(wanderId))
+        return { sessionId };
+      throw new Error("list_records requires an authenticated caller");
+    }
   }
   for (const caller of callers) {
     if (caller?.authenticator === "oidc" &&
