@@ -15,7 +15,8 @@ import {
 } from './operator-posts.js';
 import { addGuidance, isGuidanceDm, parseGuidanceDm } from './guidance.js';
 import {
-  attachIdea, decideIdea, liveIdeaFor, parseIdeaAnswer, parseWanderCommand, publishIdea, runWanderCommand,
+  attachIdea, decideIdea, freeRangeMode, liveIdeaFor, parseIdeaAnswer, parseModeCommand, parseWanderCommand, publishIdea,
+  runModeCommand, runWanderCommand,
 } from './free-range.js';
 import { attachGuidanceProposals, decideGuidanceProposals, liveGuidanceProposalsFor } from './guidance-proposals.js';
 import {
@@ -467,8 +468,20 @@ export async function pollOperatorDms({ api = chat, fetcher = fetch, dispatchDep
         await deliverDm(db.prepare('SELECT * FROM operator_dm WHERE message_id = ?').get(row.message_id), api);
         continue;
       }
+      // "free range on" / "ask" / "off" / "status": switch free range, or ask how it's set.
+      // FREE_RANGE=off in .env rules it out, and then these are words for Poe.
+      const modeCommand = config.freeRange.mode !== 'off' && isAdmin(row.operator_did) ? parseModeCommand(row.text) : null;
+      if (modeCommand) {
+        db.prepare(`UPDATE operator_dm SET status = 'publishing', updated_at = ? WHERE message_id = ? AND status = 'queued'`)
+          .run(nowIso(), row.message_id);
+        const reply = runModeCommand(row, modeCommand, freeRangeDeps) ?? "i can't change that right now.";
+        db.prepare(`UPDATE operator_dm SET status = 'drafted', draft_text = ?, shared_text = NULL, updated_at = ?
+          WHERE message_id = ? AND status = 'publishing'`).run(reply, nowIso(), row.message_id);
+        await deliverDm(db.prepare('SELECT * FROM operator_dm WHERE message_id = ?').get(row.message_id), api);
+        continue;
+      }
       // "wander": Poe goes for a look around now and DMs whatever it would like to post.
-      const wander = config.freeRange.mode !== 'off' && isAdmin(row.operator_did) ? parseWanderCommand(row.text) : null;
+      const wander = freeRangeMode() !== 'off' && isAdmin(row.operator_did) ? parseWanderCommand(row.text) : null;
       if (wander) {
         db.prepare(`UPDATE operator_dm SET status = 'publishing', updated_at = ? WHERE message_id = ? AND status = 'queued'`)
           .run(nowIso(), row.message_id);

@@ -4,8 +4,9 @@ import { config } from '../src/config.js';
 import { db } from '../src/db.js';
 import { baseline, pollOperatorDms, receiveDraft } from '../src/operator-dm.js';
 import {
-  dueSlot, getIdea, handleIdeaCall, ideaRecord, ideaTextProblem, parseIdeaAnswer, parseWanderCommand, postRef,
-  receiveWanderDone, recentForPoe, sendIdeas, tick,
+  dueSlot, emptyReport, freeRangeMode, getIdea, handleIdeaCall, ideaRecord, ideaTextProblem, localInstant, localParts,
+  parseIdeaAnswer, parseModeCommand, parseWanderCommand, planWanders, postRef, receiveWanderDone, recentForPoe, sendIdeas,
+  switchOnOnce, tick,
 } from '../src/free-range.js';
 import { widenGuidanceForFreeRange } from '../src/db.js';
 
@@ -17,7 +18,10 @@ config.botHandle = 'poe.atpota.to';
 config.adminDids = [admin];
 config.dmEnabled = true;
 config.freeRange.mode = 'on';
-config.freeRange.hours = [15, 21];
+config.freeRange.tz = 'America/New_York';
+config.freeRange.window = { start: 9 * 60, end: 22 * 60 };
+config.freeRange.perDay = [1, 3];
+config.freeRange.minGapMs = 90 * 60 * 1000;
 
 const convo = { id: 'fr-convo', members: [{ did: POE }, { did: admin }] };
 // Real, increasing times, as the chat service stamps them: the answer rules compare them
@@ -83,8 +87,18 @@ function conversation(freeRangeDeps) {
 
 const suggest = (wanderId, freeRangeIdea, deps) => handleIdeaCall({ wanderId, freeRangeIdea }, deps);
 
+/** Pin a local day's wander times, so a test knows when Poe goes out. */
+function plan(day, times) {
+  db.prepare('INSERT OR REPLACE INTO free_range_plan (day, times, created_at) VALUES (?, ?, ?)')
+    .run(day, JSON.stringify(times), new Date().toISOString());
+}
+
 function reset() {
-  db.exec('DELETE FROM free_range_idea; DELETE FROM free_range_wander;');
+  db.exec('DELETE FROM free_range_idea; DELETE FROM free_range_wander; DELETE FROM free_range_plan; DELETE FROM free_range_setting;');
+  // In New York: 10am and 4pm on the 4th, 10am on the 5th and the 6th.
+  plan('2026-12-04', ['2026-12-04T15:00:00.000Z', '2026-12-04T21:00:00.000Z']);
+  plan('2026-12-05', ['2026-12-05T15:00:00.000Z']);
+  plan('2026-12-06', ['2026-12-06T15:00:00.000Z']);
 }
 
 test('an idea fits a post, with no links in its text and at most three tags', () => {
@@ -123,12 +137,61 @@ test('"wander" is a command, with or without a nudge', () => {
   assert.equal(parseWanderCommand('where did you wander today?'), null);
 });
 
-test('a wander is due in the two hours after each of its hours, once', () => {
-  assert.equal(dueSlot(Date.parse('2026-12-04T14:59:00Z'), [15, 21]), null);
-  assert.equal(dueSlot(Date.parse('2026-12-04T15:00:00Z'), [15, 21]).id, 'fr-2026-12-04T15');
-  assert.equal(dueSlot(Date.parse('2026-12-04T16:59:00Z'), [15, 21]).id, 'fr-2026-12-04T15');
-  assert.equal(dueSlot(Date.parse('2026-12-04T17:00:00Z'), [15, 21]), null);
-  assert.equal(dueSlot(Date.parse('2026-12-04T22:00:00Z'), [15, 21]).id, 'fr-2026-12-04T21');
+test('local time in New York, through daylight saving', () => {
+  assert.equal(localInstant('2026-12-04', 9 * 60, 'America/New_York'), Date.parse('2026-12-04T14:00:00Z'));
+  assert.equal(localInstant('2026-07-04', 9 * 60, 'America/New_York'), Date.parse('2026-07-04T13:00:00Z'));
+  assert.equal(localInstant('2026-12-04', 24 * 60, 'America/New_York'), Date.parse('2026-12-05T05:00:00Z'));
+  assert.deepEqual(localParts(Date.parse('2026-12-05T03:30:00Z'), 'America/New_York').day, '2026-12-04');
+  assert.equal(localParts(Date.parse('2026-12-05T03:30:00Z'), 'America/New_York').minute, 22 * 60 + 30);
+});
+
+test('each day gets its own wander times: a few, inside the window, spread apart, never the same', () => {
+  const opts = { tz: 'America/New_York', window: { start: 9 * 60, end: 22 * 60 }, perDay: [1, 3], minGapMs: 90 * 60000 };
+  const dayStart = Date.parse('2026-12-04T14:00:00Z');
+  const dayEnd = Date.parse('2026-12-05T03:00:00Z');
+  const seen = new Set();
+  const counts = new Set();
+  for (let seed = 1; seed <= 200; seed++) {
+    let x = (seed * 104729) % 2147483647;
+    const random = () => { x = (x * 16807) % 2147483647; return x / 2147483647; };
+    for (let i = 0; i < 3; i++) random();
+    const times = planWanders('2026-12-04', 0, opts, random);
+    counts.add(times.length);
+    assert.ok(times.length >= 1 && times.length <= 3);
+    for (const [i, t] of times.entries()) {
+      assert.ok(t >= dayStart && t < dayEnd, 'inside 9am to 10pm in New York');
+      if (i) assert.ok(t - times[i - 1] >= opts.minGapMs, 'at least the gap apart');
+    }
+    seen.add(times.join());
+  }
+  assert.deepEqual([...counts].sort(), [1, 2, 3], 'some days one, some days more');
+  assert.ok(seen.size > 190, 'the times change from day to day');
+
+  // A plan made mid-day only looks ahead; one made after the window has nothing left.
+  const afternoon = Date.parse('2026-12-04T20:00:00Z');
+  assert.ok(planWanders('2026-12-04', afternoon, opts, () => 0.99).every((t) => t >= afternoon));
+  assert.deepEqual(planWanders('2026-12-04', dayEnd, opts, () => 0.5), []);
+  assert.ok(planWanders('2026-12-04', dayEnd - 60 * 60000, opts, () => 0.99).length <= 1, 'fewer when fewer fit');
+});
+
+test('a wander is due in the two hours after its planned time, and a day is planned once', () => {
+  reset();
+  const deps = { random: () => 0.5 };
+  assert.equal(dueSlot(Date.parse('2026-12-04T14:59:00Z'), deps), null);
+  assert.equal(dueSlot(Date.parse('2026-12-04T15:00:00Z'), deps).id, 'fr-2026-12-04-w1');
+  assert.equal(dueSlot(Date.parse('2026-12-04T16:59:00Z'), deps).id, 'fr-2026-12-04-w1');
+  assert.equal(dueSlot(Date.parse('2026-12-04T17:00:00Z'), deps), null);
+  assert.equal(dueSlot(Date.parse('2026-12-04T22:00:00Z'), deps).id, 'fr-2026-12-04-w2');
+  // Just after midnight in New York, the evening before is still in its grace.
+  plan('2026-12-07', ['2026-12-08T04:30:00.000Z']);
+  assert.equal(dueSlot(Date.parse('2026-12-08T05:10:00Z'), deps).id, 'fr-2026-12-07-w1');
+
+  // An unplanned day is planned the first time it's looked at, and then kept.
+  db.exec(`DELETE FROM free_range_plan WHERE day = '2026-12-09'`);
+  assert.equal(dueSlot(Date.parse('2026-12-09T06:00:00Z'), deps), null);
+  const first = db.prepare(`SELECT times FROM free_range_plan WHERE day = '2026-12-09'`).get().times;
+  dueSlot(Date.parse('2026-12-09T07:00:00Z'), { random: () => 0.1 });
+  assert.equal(db.prepare(`SELECT times FROM free_range_plan WHERE day = '2026-12-09'`).get().times, first);
 });
 
 test('a wander: Poe looks around, suggests, each idea is DMed, and only a yes posts it', async () => {
@@ -138,7 +201,7 @@ test('a wander: Poe looks around, suggests, each idea is DMed, and only a yes po
   await tick(w.deps);
   assert.equal(w.asks.length, 1);
   const wanderId = w.asks[0].wanderId;
-  assert.equal(wanderId, 'fr-2026-12-04T15');
+  assert.equal(wanderId, 'fr-2026-12-04-w1');
   assert.equal(w.asks[0].ideasAllowed, 2);
   await tick(w.deps);
   assert.equal(w.asks.length, 1, 'one wander per slot');
@@ -150,7 +213,7 @@ test('a wander: Poe looks around, suggests, each idea is DMed, and only a yes po
   assert.match((await suggest(wanderId, { text: 'hm', quote: 'https://bsky.app/profile/ghost.example/post/1' }, w.deps)).body.reason, /can't be found/);
   assert.match((await suggest(wanderId, { text: 'hm', link: 'http://localhost/admin' }, w.deps)).body.reason, /public https/);
   assert.match((await suggest(wanderId, { text: 'hi @nobody.example' }, w.deps)).body.reason, /isn't a bluesky account/);
-  assert.equal((await suggest('fr-2026-01-01T15', { text: 'hm' }, w.deps)).status, 409, 'only a wander under way');
+  assert.equal((await suggest('fr-2026-01-01-w1', { text: 'hm' }, w.deps)).status, 409, 'only a wander under way');
 
   const quote = await suggest(wanderId, {
     text: 'they are! schemas you can read with your own eyes, which is my favourite kind', topic: 'timeline',
@@ -273,7 +336,7 @@ test('"wander" in a DM starts one now; while ideas pile up unanswered, Poe waits
     const asks = w.asks.length;
     await tick(w.deps);
     assert.equal(w.asks.length, asks);
-    assert.equal(db.prepare(`SELECT status FROM free_range_wander WHERE id = 'fr-2026-12-06T15'`).get().status, 'skipped');
+    assert.equal(db.prepare(`SELECT status FROM free_range_wander WHERE id = 'fr-2026-12-06-w1'`).get().status, 'skipped');
   } finally {
     config.freeRange.maxOpen = 4;
   }
@@ -294,7 +357,7 @@ test('nothing runs while free range is off, and "wander" is just words', async (
     assert.equal(w.asks.length, 0);
     await c.say(dm('wander'));
     assert.equal(c.toAgent.at(-1).text, 'wander');
-    assert.equal((await suggest('fr-2026-12-04T15', { text: 'hm' }, w.deps)).status, 503);
+    assert.equal((await suggest('fr-2026-12-04-w1', { text: 'hm' }, w.deps)).status, 503);
   } finally {
     config.freeRange.mode = 'on';
   }
@@ -314,4 +377,151 @@ test('lessons and style notes kept for every public arena reach free range too, 
   db.prepare('UPDATE guidance SET arenas = ? WHERE id = ?').run('bluesky,website,weather,dispatch', everywhere);
   widenGuidanceForFreeRange();
   assert.equal(arenas(everywhere), 'bluesky,website,weather,dispatch', 'an operator who narrows it keeps their choice');
+});
+
+test('a wander with nothing to show says so in one DM; one with ideas just sends the ideas', async () => {
+  reset();
+  const w = world();
+  await tick(w.deps);
+  const { wanderId } = w.asks.at(-1);
+  receiveWanderDone({ key: 'done-empty', freeRangeDone: { wanderId, text: 'read the lexicon movers and some feeds; nothing grabbed me' } });
+  await tick(w.deps);
+  assert.equal(w.dms.length, 1);
+  assert.equal(w.dms[0].text, 'back from a wander. nothing i wanted to post this time.\n\nmy notes: read the lexicon movers and some feeds; nothing grabbed me');
+  await tick(w.deps);
+  assert.equal(w.dms.length, 1, 'once');
+  receiveWanderDone({ key: 'done-empty', freeRangeDone: { wanderId, text: 'again' } });
+  await tick(w.deps);
+  assert.equal(w.dms.length, 1, 'a repeated delivery sends nothing');
+
+  // The 4pm one comes back with an idea: the idea is the DM, and there's no report.
+  w.now = Date.parse('2026-12-04T21:05:00Z');
+  await tick(w.deps);
+  const second = w.asks.at(-1).wanderId;
+  assert.equal(second, 'fr-2026-12-04-w2');
+  await suggest(second, { text: 'a thought' }, w.deps);
+  receiveWanderDone({ key: 'done-full', freeRangeDone: { wanderId: second, text: 'ok' } });
+  await tick(w.deps);
+  assert.equal(w.dms.length, 2);
+  assert.match(w.dms[1].text, /a thought/);
+  assert.doesNotMatch(w.dms[1].text, /back from a wander/);
+  assert.equal(emptyReport(''), 'back from a wander. nothing i wanted to post this time.');
+});
+
+test('a wander that runs out of time, or never gets going, says so too', async () => {
+  reset();
+  const w = world();
+  await tick(w.deps);
+  // asked_at is wall-clock time, as the timeout compares it in production.
+  db.prepare(`UPDATE free_range_wander SET asked_at = ? WHERE id = 'fr-2026-12-04-w1'`)
+    .run(new Date(Date.now() - config.freeRange.turnTimeoutMs - 60000).toISOString());
+  w.now = Date.now();
+  await tick(w.deps);
+  assert.equal(w.dms.at(-1).text, 'i went for a wander but ran out of time before i found anything to post.');
+
+  reset();
+  const down = world({ agentStatus: 500 });
+  for (let i = 0; i < 4; i++) await tick(down.deps);
+  assert.equal(db.prepare(`SELECT status FROM free_range_wander WHERE id = 'fr-2026-12-04-w1'`).get().status, 'failed');
+  assert.equal(down.dms.length, 1);
+  assert.match(down.dms[0].text, /couldn't get going/);
+});
+
+test('a bare yes after an empty-wander DM goes to Poe, not to an older idea', async () => {
+  reset();
+  const w = world();
+  const c = conversation(w.deps);
+  await tick(w.deps);
+  const first = w.asks.at(-1).wanderId;
+  const idea = await suggest(first, { text: 'an older thought' }, w.deps);
+  receiveWanderDone({ key: 'done-a', freeRangeDone: { wanderId: first, text: 'ok' } });
+  await tick(w.deps);
+  w.now = Date.parse('2026-12-04T21:05:00Z');
+  await tick(w.deps);
+  receiveWanderDone({ key: 'done-b', freeRangeDone: { wanderId: w.asks.at(-1).wanderId, text: 'nothing' } });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await tick(w.deps);
+  assert.match(w.dms.at(-1).text, /back from a wander/);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await c.say(dm('yes'));
+  assert.equal(w.created.length, 0);
+  assert.equal(getIdea(idea.body.id).status, 'shown');
+  assert.equal(c.toAgent.at(-1).text, 'yes');
+});
+
+test('an idea whose DM may not have gone out expires, and stops holding a place', async () => {
+  reset();
+  const w = world();
+  await tick(w.deps);
+  const { wanderId } = w.asks.at(-1);
+  const idea = await suggest(wanderId, { text: 'a thought' }, w.deps);
+  receiveWanderDone({ key: 'done-s', freeRangeDone: { wanderId, text: 'ok' } });
+  const broken = { ...w.deps, sendDmMessage: async () => { throw new Error('socket hang up'); } };
+  await sendIdeas(broken);
+  assert.equal(getIdea(idea.body.id).status, 'sending');
+  await tick(w.deps);
+  assert.equal(getIdea(idea.body.id).status, 'sending', 'never sent twice');
+  db.prepare('UPDATE free_range_idea SET created_at = ? WHERE id = ?')
+    .run(new Date(Date.now() - config.freeRange.ideaTtlMs - 60000).toISOString(), idea.body.id);
+  await tick(w.deps);
+  assert.equal(getIdea(idea.body.id).status, 'expired');
+});
+
+test('"free range on", "ask", "off" and "status" in a DM; FREE_RANGE=off in .env wins', async () => {
+  reset();
+  assert.deepEqual(parseModeCommand('free range on'), { mode: 'on' });
+  assert.deepEqual(parseModeCommand('Free-range ASK.'), { mode: 'ask' });
+  assert.deepEqual(parseModeCommand('free range status?'), { mode: 'status' });
+  assert.equal(parseModeCommand('free range: look at games'), null);
+  assert.deepEqual(parseWanderCommand('free range: look at games'), { guidance: 'look at games' });
+
+  const w = world();
+  const c = conversation(w.deps);
+  await c.say(dm('free range ask'));
+  assert.match(c.sent.at(-1).text, /^ok, free range is ask: i'll only wander when you DM me "wander"/);
+  assert.equal(freeRangeMode(), 'ask');
+  await tick(w.deps);
+  assert.equal(w.asks.length, 0, 'no scheduled wander in ask');
+
+  await c.say(dm('free range on'));
+  assert.equal(freeRangeMode(), 'on');
+  await c.say(dm('free range status'));
+  assert.match(c.sent.at(-1).text, /^free range is on: .* 2 more wanders planned today\./);
+  await tick(w.deps);
+  assert.equal(w.asks.length, 1);
+
+  await c.say(dm('free range off'));
+  assert.equal(freeRangeMode(), 'off');
+  await c.say(dm('wander'));
+  assert.equal(c.toAgent.at(-1).text, 'wander', 'off: "wander" is words again');
+
+  config.freeRange.mode = 'off';
+  try {
+    db.exec('DELETE FROM free_range_setting');
+    await c.say(dm('free range on'));
+    assert.equal(c.toAgent.at(-1).text, 'free range on', 'no DM can switch on what .env switched off');
+    assert.equal(freeRangeMode(), 'off');
+  } finally {
+    config.freeRange.mode = 'on';
+  }
+});
+
+test('switched on once at deploy when .env says ask, and never over an operator\'s own choice', () => {
+  db.exec(`DELETE FROM free_range_setting; DELETE FROM db_chores WHERE chore = 'free-range:switch-on'`);
+  config.freeRange.mode = 'ask';
+  try {
+    assert.equal(freeRangeMode(), 'ask');
+    assert.equal(switchOnOnce(), true);
+    assert.equal(freeRangeMode(), 'on');
+    db.exec(`UPDATE free_range_setting SET value = 'ask'`);
+    assert.equal(switchOnOnce(), false, 'once');
+    assert.equal(freeRangeMode(), 'ask');
+
+    db.exec(`DELETE FROM db_chores WHERE chore = 'free-range:switch-on'`);
+    assert.equal(switchOnOnce(), false, 'an operator already chose');
+    assert.equal(freeRangeMode(), 'ask');
+  } finally {
+    config.freeRange.mode = 'on';
+    db.exec('DELETE FROM free_range_setting');
+  }
 });
