@@ -1,8 +1,9 @@
 // free-range.js
 // Poe wandering the Atmosphere on its own and suggesting posts, the droplet's half.
 //
-// A few times a day (FREE_RANGE_HOURS_UTC), or when an operator DMs "wander", the
-// droplet asks Poe to have a look around: the timeline about atproto and the
+// A few times a day, at times picked at random each day inside FREE_RANGE_WINDOW
+// (so Poe doesn't turn up at the same hour every day), or when an operator DMs
+// "wander", the droplet asks Poe to have a look around: the timeline about atproto and the
 // Atmosphere, the weather station, the garden, whatever it is into lately (its
 // interests notebook, a memory slot only it and the operators can see). Poe may
 // suggest a post or two with its suggest_post tool, which lands here on the
@@ -19,6 +20,8 @@
 // What happened to each idea (posted and how it did, declined and why, or left
 // unanswered) goes back to Poe the next time it wanders, so its sense of what is
 // worth saying can grow from the operator's answers rather than from a rule list.
+// A wander that comes back with nothing, runs out of time or can't start sends the
+// operator one short DM saying so, so a quiet wander can be told from no wander.
 
 import { config, isAdmin, killSwitchEngaged } from './config.js';
 import { db, nowIso } from './db.js';
@@ -33,7 +36,7 @@ import { splitDmText } from './operator-dm.js';
 db.exec(`
   -- One look around. Scheduled ones are keyed by their slot, so a restart can't start two.
   CREATE TABLE IF NOT EXISTS free_range_wander (
-    id            TEXT PRIMARY KEY,        -- fr-<date>T<hour> for a scheduled one, fr-ask-<ms> for one asked for
+    id            TEXT PRIMARY KEY,        -- fr-<local date>-w<n> for a scheduled one, fr-ask-<ms> for one asked for
     kind          TEXT NOT NULL,           -- scheduled | asked
     operator_did  TEXT NOT NULL,           -- who the ideas are DMed to
     guidance      TEXT,                    -- the operator's words, when they asked for it
@@ -84,13 +87,33 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS free_range_idea_status ON free_range_idea (status, shown_at);
   CREATE INDEX IF NOT EXISTS free_range_idea_dm ON free_range_idea (dm_message_id, status);
+
+  -- Each day's wander times, picked once at random so a restart can't pick again.
+  CREATE TABLE IF NOT EXISTS free_range_plan (
+    day         TEXT PRIMARY KEY,          -- the local date, in FREE_RANGE_TZ
+    times       TEXT NOT NULL,             -- JSON [ISO time], when each wander is due
+    created_at  TEXT NOT NULL
+  );
+
+  -- What an operator switched in a DM ("free range on"). FREE_RANGE=off in .env wins.
+  CREATE TABLE IF NOT EXISTS free_range_setting (
+    key         TEXT PRIMARY KEY,
+    value       TEXT NOT NULL,
+    set_by      TEXT,
+    updated_at  TEXT NOT NULL
+  );
 `);
+// The DM a wander sends when it has no ideas to show: queued | sending | sent | failed.
+for (const [column, type] of [['report_text', 'TEXT'], ['report_status', 'TEXT'],
+  ['report_attempts', 'INTEGER NOT NULL DEFAULT 0'], ['report_sent_at', 'TEXT']]) {
+  try { db.exec(`ALTER TABLE free_range_wander ADD COLUMN ${column} ${type}`); } catch { /* already there */ }
+}
 
 const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const ASK_ATTEMPTS = 3;
 const DM_ATTEMPTS = 5;
-/** How long after its hour a scheduled wander may still start (a restart, a nap that just ended). */
+/** How long after its time a scheduled wander may still start (a restart, a nap that just ended). */
 const SLOT_GRACE_MS = 2 * HOUR_MS;
 const POST_MAX_GRAPHEMES = 300;
 const POST_MAX_BYTES = 3000;
@@ -102,7 +125,26 @@ const OPEN = ['queued', 'sending', 'shown'];
 const WANDER_ID = /^fr-[A-Za-z0-9-]{4,40}$/;
 const TOPIC = /^[a-z0-9][a-z0-9 '&/-]{0,39}$/;
 
-const enabled = () => config.freeRange.mode !== 'off';
+const MODES = ['on', 'ask', 'off'];
+
+/**
+ * on, ask or off: what an operator last switched it to in a DM, or else FREE_RANGE.
+ * FREE_RANGE=off is the hard off, and nothing stored overrides it.
+ */
+export function freeRangeMode() {
+  if (config.freeRange.mode === 'off') return 'off';
+  const stored = db.prepare(`SELECT value FROM free_range_setting WHERE key = 'mode'`).get()?.value;
+  return MODES.includes(stored) ? stored : config.freeRange.mode;
+}
+
+export function setFreeRangeMode(mode, setBy) {
+  if (!MODES.includes(mode)) throw new Error(`not a free range mode: ${mode}`);
+  db.prepare(`INSERT INTO free_range_setting (key, value, set_by, updated_at) VALUES ('mode', ?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, set_by = excluded.set_by, updated_at = excluded.updated_at`)
+    .run(mode, setBy, nowIso());
+}
+
+const enabled = () => freeRangeMode() !== 'off';
 const getWander = (id) => db.prepare('SELECT * FROM free_range_wander WHERE id = ?').get(id);
 export const getIdea = (id) => db.prepare('SELECT * FROM free_range_idea WHERE id = ?').get(id);
 const touchIdea = (id, fields) => {
@@ -292,6 +334,7 @@ export function receiveWanderDone(body) {
   if (!claimed) return { status: 200, body: { ok: true, duplicate: true } };
   const ideas = db.prepare('SELECT COUNT(*) AS n FROM free_range_idea WHERE wander_id = ?').get(wander.id).n;
   logger.info('free range wander done', { id: wander.id, ideas });
+  if (!ideas) queueReport(wander.id, emptyReport(done.text));
   return { status: 200, body: { ok: true } };
 }
 
@@ -402,6 +445,9 @@ export function liveIdeaFor(row, answer) {
   const lastReply = db.prepare(`SELECT MAX(updated_at) AS at FROM operator_dm WHERE convo_id = ? AND status = 'sent'
     AND message_id != ? AND message_id != ?`).get(row.convo_id, row.message_id, idea.dm_message_id ?? '').at;
   if (lastReply && Date.parse(lastReply) > shown) return null;
+  const lastReport = db.prepare(`SELECT MAX(report_sent_at) AS at FROM free_range_wander WHERE operator_did = ?
+    AND report_status IN ('sending', 'sent')`).get(row.operator_did).at;
+  if (lastReport && Date.parse(lastReport) > shown) return null;
   return idea;
 }
 
@@ -523,6 +569,7 @@ async function askAgent(wander, deps) {
   } else if (wander.attempts + 1 >= ASK_ATTEMPTS) {
     db.prepare(`UPDATE free_range_wander SET status = 'failed', detail = ?, updated_at = ? WHERE id = ?`)
       .run(`the agent answered ${status || 'nothing'}`, nowIso(), wander.id);
+    queueReport(wander.id, "i tried to go for a wander but couldn't get going (my agent didn't answer). i'll try again next time.");
   }
 }
 
@@ -552,7 +599,7 @@ export async function runWanderCommand(row, command, deps = defaultDeps) {
   if (wander.status === 'failed') return "i couldn't get going just now (my agent didn't answer). try me again in a bit?";
   return command.guidance
     ? "ok, off i go with that in mind! i'll DM you anything i'd like to post (◕ᴗ◕✿)"
-    : "ok, off i go! i'll DM you anything i'd like to post. if nothing grabs me i'll stay quiet (◕ᴗ◕✿)";
+    : "ok, off i go! i'll DM you anything i'd like to post, or tell you if nothing grabs me (◕ᴗ◕✿)";
 }
 
 // --- DMs Poe starts --------------------------------------------------------------------------------
@@ -600,17 +647,175 @@ export async function sendIdeas(deps = defaultDeps) {
   }
 }
 
-// --- the tick -------------------------------------------------------------------------------------------
+// --- wanders that come back empty --------------------------------------------------------------
 
-/** The scheduled slot due at `nowMs`, as { id, at }, or null. */
-export function dueSlot(nowMs, hours = config.freeRange.hours) {
-  const day = new Date(nowMs).toISOString().slice(0, 10);
-  for (const hour of [...hours].reverse()) {
-    const at = Date.parse(`${day}T${String(hour).padStart(2, '0')}:00:00Z`);
-    if (nowMs >= at && nowMs - at < SLOT_GRACE_MS) return { id: `fr-${day}T${String(hour).padStart(2, '0')}`, at };
+/** What Poe says after a wander with nothing to show: one line, and its own notes, short. */
+export function emptyReport(note) {
+  const notes = typeof note === 'string' ? note.trim() : '';
+  return notes
+    ? `back from a wander. nothing i wanted to post this time.\n\nmy notes: ${fitPostText(notes, 400, 1600)}`
+    : 'back from a wander. nothing i wanted to post this time.';
+}
+
+/** Queue the one DM a wander with no ideas sends. A wander sends at most one. */
+function queueReport(wanderId, text) {
+  db.prepare(`UPDATE free_range_wander SET report_text = ?, report_status = 'queued', updated_at = ?
+    WHERE id = ? AND report_status IS NULL`).run(text, nowIso(), wanderId);
+}
+
+/**
+ * Send the queued reports. Like sendIdeas: a send that may have gone out is never
+ * tried again, and stays in `sending` (it also counts as Poe having spoken, so a bare
+ * yes after it doesn't land on an older idea).
+ */
+export async function sendReports(deps = defaultDeps) {
+  if (config.stage < 4 || killSwitchEngaged() || !config.dmEnabled) return;
+  const rows = db.prepare(`SELECT * FROM free_range_wander WHERE report_status = 'queued' ORDER BY created_at LIMIT 5`).all();
+  for (const row of rows) {
+    if (!isAdmin(row.operator_did)) {
+      db.prepare(`UPDATE free_range_wander SET report_status = 'failed', updated_at = ? WHERE id = ?`).run(nowIso(), row.id);
+      continue;
+    }
+    let convoId;
+    try {
+      convoId = (await deps.getDmConvoForMembers([row.operator_did]))?.convo?.id;
+      if (typeof convoId !== 'string' || !convoId) throw new Error('no conversation with the operator');
+    } catch (err) {
+      const failed = row.report_attempts + 1 >= DM_ATTEMPTS;
+      db.prepare(`UPDATE free_range_wander SET report_status = ?, report_attempts = report_attempts + 1, updated_at = ? WHERE id = ?`)
+        .run(failed ? 'failed' : 'queued', nowIso(), row.id);
+      logger.warn('free range report: no conversation yet', { id: row.id, error: err.message, failed });
+      continue;
+    }
+    if (!db.prepare(`UPDATE free_range_wander SET report_status = 'sending', report_attempts = report_attempts + 1,
+      report_sent_at = ?, updated_at = ? WHERE id = ? AND report_status = 'queued'`).run(nowIso(), nowIso(), row.id).changes) continue;
+    try {
+      for (const part of splitDmText(row.report_text)) await deps.sendDmMessage(convoId, null, part);
+      db.prepare(`UPDATE free_range_wander SET report_status = 'sent', updated_at = ? WHERE id = ?`).run(nowIso(), row.id);
+      logger.info('free range report DMed', { id: row.id });
+    } catch (err) {
+      logger.error('free range report send uncertain; not retried', { id: row.id, error: err.message });
+    }
+  }
+}
+
+// --- on, ask or off, from a DM ---------------------------------------------------------------------
+
+const MODE_COMMAND = /^free[\s-]?range\s+(on|ask|off|status)$/i;
+
+/** "free range on" / "free range ask" / "free range off" / "free range status", or null. */
+export function parseModeCommand(text) {
+  if (typeof text !== 'string') return null;
+  const m = MODE_COMMAND.exec(text.trim().replace(/[.!?]+$/u, ''));
+  return m ? { mode: m[1].toLowerCase() } : null;
+}
+
+const MODE_WORDS = {
+  on: "i'll wander on my own a few times a day, at different times each day, and DM you anything i'd like to post",
+  ask: 'i\'ll only wander when you DM me "wander"',
+  off: 'no wandering, and no ideas, until you switch me back on',
+};
+
+/** The reply to "free range on" and friends. Null when FREE_RANGE=off rules it out. */
+export function runModeCommand(row, command, deps = defaultDeps) {
+  if (config.freeRange.mode === 'off' || !isAdmin(row.operator_did)) return null;
+  if (command.mode !== 'status') {
+    setFreeRangeMode(command.mode, row.operator_did);
+    logger.info('free range mode set in a DM', { mode: command.mode, by: row.operator_did });
+    return `ok, free range is ${command.mode}: ${MODE_WORDS[command.mode]}.`;
+  }
+  const mode = freeRangeMode();
+  const lines = [`free range is ${mode}: ${MODE_WORDS[mode]}.`];
+  if (mode === 'on') {
+    const nowMs = deps.now();
+    const day = localParts(nowMs).day;
+    const left = planFor(day, nowMs, deps)
+      .filter((t, i) => t > nowMs - SLOT_GRACE_MS && !getWander(`fr-${day}-w${i + 1}`)).length;
+    lines.push(left
+      ? `${left} more wander${left === 1 ? '' : 's'} planned today.`
+      : "i'm done wandering for today.");
+  }
+  const open = db.prepare(`SELECT COUNT(*) AS n FROM free_range_idea WHERE status IN (${OPEN.map(() => '?').join(',')}) AND operator_did = ?`)
+    .get(...OPEN, row.operator_did).n;
+  if (open) lines.push(`${open} of my ideas ${open === 1 ? 'is' : 'are'} waiting on you.`);
+  return lines.join(' ');
+}
+
+// --- when to wander -------------------------------------------------------------------------------
+
+/** The local date and minute of the day at `ms` in `tz`, and the zone's offset then. */
+export function localParts(ms, tz = config.freeRange.tz) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  const asUtc = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour), Number(p.minute), Number(p.second));
+  return { day: `${p.year}-${p.month}-${p.day}`, minute: Number(p.hour) * 60 + Number(p.minute), offsetMs: asUtc - Math.floor(ms / 1000) * 1000 };
+}
+
+/** The instant a local date and minute of the day happen in `tz`. */
+export function localInstant(day, minute, tz = config.freeRange.tz) {
+  const [y, m, d] = day.split('-').map(Number);
+  const guess = Date.UTC(y, m - 1, d, 0, minute);
+  const first = guess - localParts(guess, tz).offsetMs;
+  return guess - localParts(first, tz).offsetMs;
+}
+
+/**
+ * A day's wander times: a random count in perDay, at random inside the window, at least
+ * minGapMs apart, and none before `fromMs` (a plan made mid-day only looks ahead). The
+ * gaps are reserved first and the rest of the window shared out at random, so every
+ * spacing that fits is as likely as any other.
+ */
+export function planWanders(day, fromMs, { tz, window, perDay, minGapMs } = config.freeRange, random = Math.random) {
+  const start = Math.max(localInstant(day, window.start, tz), fromMs);
+  const end = localInstant(day, window.end, tz);
+  let n = perDay[0] + Math.floor(random() * (perDay[1] - perDay[0] + 1));
+  while (n > 0 && end - start <= (n - 1) * minGapMs) n--;
+  if (n <= 0 || end <= start) return [];
+  const free = end - start - (n - 1) * minGapMs;
+  return Array.from({ length: n }, () => Math.floor(random() * free))
+    .sort((a, b) => a - b)
+    .map((offset, i) => start + offset + i * minGapMs);
+}
+
+/** The day's plan, made the first time it is asked for and kept. */
+function planFor(day, nowMs, deps, { create = true } = {}) {
+  const row = db.prepare('SELECT times FROM free_range_plan WHERE day = ?').get(day);
+  if (row) return JSON.parse(row.times).map((t) => Date.parse(t));
+  if (!create) return [];
+  const times = planWanders(day, nowMs + 5 * 60 * 1000, config.freeRange, deps.random ?? Math.random);
+  const inserted = db.prepare('INSERT OR IGNORE INTO free_range_plan (day, times, created_at) VALUES (?, ?, ?)')
+    .run(day, JSON.stringify(times.map((t) => new Date(t).toISOString())), nowIso()).changes > 0;
+  if (inserted) {
+    logger.info('free range: wanders planned', { day, at: times.map((t) => localClock(t)) });
+    return times;
+  }
+  return planFor(day, nowMs, deps, { create: false });
+}
+
+function localClock(ms) {
+  const { minute } = localParts(ms);
+  return `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+}
+
+/**
+ * The scheduled wander due at `nowMs`, as { id, at }, or null: the latest planned time
+ * that has passed by less than the grace, today's or (just after midnight) yesterday's.
+ */
+export function dueSlot(nowMs, deps = defaultDeps) {
+  const today = localParts(nowMs).day;
+  const yesterday = localParts(nowMs - DAY_MS).day;
+  for (const [day, create] of [[today, true], [yesterday, false]]) {
+    const times = planFor(day, nowMs, deps, { create });
+    for (let i = times.length - 1; i >= 0; i--) {
+      if (nowMs >= times[i] && nowMs - times[i] < SLOT_GRACE_MS) return { id: `fr-${day}-w${i + 1}`, at: times[i] };
+    }
   }
   return null;
 }
+
+// --- the tick -------------------------------------------------------------------------------------------
 
 /** One tick: settle wanders, drop ideas nobody answered, start a wander when one is due, send DMs. */
 export async function tick(deps = defaultDeps) {
@@ -620,20 +825,24 @@ export async function tick(deps = defaultDeps) {
   for (const wander of db.prepare(`SELECT * FROM free_range_wander WHERE status IN ('asking', 'wandering')`).all()) {
     if (wander.status === 'asking') await askAgent(wander, deps);
     else if (nowMs - Date.parse(wander.asked_at ?? wander.created_at) > config.freeRange.turnTimeoutMs) {
-      db.prepare(`UPDATE free_range_wander SET status = 'done', detail = 'timed out', updated_at = ? WHERE id = ? AND status = 'wandering'`)
-        .run(nowIso(), wander.id);
+      const settled = db.prepare(`UPDATE free_range_wander SET status = 'done', detail = 'timed out', updated_at = ?
+        WHERE id = ? AND status = 'wandering'`).run(nowIso(), wander.id).changes > 0;
       logger.warn('free range: wandering turn timed out', { id: wander.id });
+      const ideas = db.prepare('SELECT COUNT(*) AS n FROM free_range_idea WHERE wander_id = ?').get(wander.id).n;
+      if (settled && !ideas) queueReport(wander.id, 'i went for a wander but ran out of time before i found anything to post.');
     }
   }
 
-  // By the wall clock, like the timestamps it compares.
+  // By the wall clock, like the timestamps it compares. An idea stuck in `sending` (a
+  // DM that may or may not have gone out) expires too, or it would hold a place among
+  // the open ideas for good and, with enough of them, stop Poe wandering.
   const stale = new Date(Date.now() - config.freeRange.ideaTtlMs).toISOString();
   const expired = db.prepare(`UPDATE free_range_idea SET status = 'expired', updated_at = ?
-    WHERE status IN ('shown', 'queued', 'proposed') AND created_at < ?`).run(nowIso(), stale).changes;
+    WHERE status IN ('shown', 'queued', 'sending', 'proposed') AND created_at < ?`).run(nowIso(), stale).changes;
   if (expired) logger.info('free range: ideas expired unanswered', { expired });
 
-  if (config.freeRange.mode === 'on' && !isNapping() && config.adminDids.length) {
-    const slot = dueSlot(nowMs);
+  if (freeRangeMode() === 'on' && !isNapping() && config.adminDids.length) {
+    const slot = dueSlot(nowMs, deps);
     if (slot && !getWander(slot.id)) {
       const started = await startWander({ id: slot.id, kind: 'scheduled', operatorDid: config.adminDids[0] }, deps);
       if (started.problem) {
@@ -646,14 +855,36 @@ export async function tick(deps = defaultDeps) {
   }
 
   await sendIdeas(deps);
+  await sendReports(deps);
+}
+
+/**
+ * Once, on the first start of this version: an operator asked for free range to be on
+ * (wandering by itself) while .env still said ask, so it is switched on here, as if
+ * they had DMed "free range on". FREE_RANGE=off is left alone, and so is a mode an
+ * operator already set in a DM.
+ */
+export function switchOnOnce() {
+  db.exec(`CREATE TABLE IF NOT EXISTS db_chores (chore TEXT PRIMARY KEY, done_at TEXT NOT NULL)`);
+  const claimed = db.prepare(`INSERT OR IGNORE INTO db_chores (chore, done_at) VALUES ('free-range:switch-on', ?)`)
+    .run(nowIso()).changes > 0;
+  if (!claimed || config.freeRange.mode !== 'ask') return false;
+  const set = db.prepare(`INSERT OR IGNORE INTO free_range_setting (key, value, set_by, updated_at)
+    VALUES ('mode', 'on', 'switch-on-once', ?)`).run(nowIso()).changes > 0;
+  if (set) logger.info('free range switched on (once, at the operator\'s request)');
+  return set;
 }
 
 export function startFreeRange() {
-  const { mode, tickMs } = config.freeRange;
-  if (mode === 'off') return null;
+  const { tickMs } = config.freeRange;
+  if (config.freeRange.mode === 'off') return null;
   if (!config.dmEnabled || config.stage < 4) {
     logger.warn('free range disabled: needs OPERATOR_DM_ENABLED and stage 4');
     return null;
+  }
+  switchOnOnce();
+  if (config.freeRange.legacyHoursSet) {
+    logger.warn('FREE_RANGE_HOURS_UTC is no longer used: wander times are picked each day inside FREE_RANGE_WINDOW');
   }
   let running = false;
   const run = async () => {
@@ -667,7 +898,8 @@ export function startFreeRange() {
   first.unref?.();
   const timer = setInterval(run, tickMs);
   timer.unref?.();
-  logger.info('free range on', { mode, hoursUtc: config.freeRange.hours });
+  const { tz, window, perDay } = config.freeRange;
+  logger.info('free range on', { mode: freeRangeMode(), tz, window: `${window.start / 60}-${window.end / 60}`, perDay });
   return timer;
 }
 
@@ -737,6 +969,7 @@ async function linkThumb(url) {
 
 export const defaultDeps = {
   now: () => Date.now(),
+  random: Math.random,
   async askAgent(body) {
     const res = await fetch(`${config.agentUrl}/free-range/wander`, {
       method: 'POST',

@@ -416,17 +416,46 @@ function parseProfileLook() {
 // (free-range.js): it reads the timeline, the weather and whatever catches its
 // eye, keeps a notebook of its own interests, and proposes a post or two. Every
 // one is DMed to the operator and goes out only on their yes.
-//   on   Poe wanders at FREE_RANGE_HOURS_UTC each day, and when asked in a DM
+//   on   Poe wanders on its own a few times a day, at times picked at random
+//        each day inside FREE_RANGE_WINDOW (local to FREE_RANGE_TZ), and when asked
 //   ask  Poe wanders only when an operator DMs "wander"
 //   off  nothing runs, and "wander" in a DM goes to Poe as plain words
+// With ask or on here, an operator can switch between on, ask and off in a DM
+// ("free range on"); off here is a hard off that no DM can change.
 // Needs OPERATOR_DM_ENABLED and stage 4, like every DM the droplet starts.
+
+/** "9-22" or "8:30-21:45": local clock times, as minutes into the day. */
+export function parseWindow(text) {
+  const m = /^(\d{1,2})(?::(\d{2}))?\s*-\s*(\d{1,2})(?::(\d{2}))?$/.exec(text);
+  if (!m) return null;
+  const start = Number(m[1]) * 60 + Number(m[2] ?? 0);
+  const end = Number(m[3]) * 60 + Number(m[4] ?? 0);
+  if (Number(m[2] ?? 0) > 59 || Number(m[4] ?? 0) > 59 || end > 1440 || end - start < 60) return null;
+  return { start, end };
+}
+
+/** "2" or "1-3": how many wanders a day, as [min, max]. */
+export function parseRange(text) {
+  const m = /^(\d{1,2})(?:\s*-\s*(\d{1,2}))?$/.exec(text);
+  if (!m) return null;
+  const min = Number(m[1]);
+  const max = Number(m[2] ?? m[1]);
+  return min <= max && max >= 1 && max <= 8 ? [min, max] : null;
+}
+
 function parseFreeRange() {
   const mode = opt('FREE_RANGE', 'off').toLowerCase();
   if (!['off', 'ask', 'on'].includes(mode)) throw new Error(`FREE_RANGE must be off, ask or on, got ${mode}`);
-  const hours = opt('FREE_RANGE_HOURS_UTC', '15,21').split(',').map((h) => h.trim()).filter(Boolean).map(Number);
-  if (!hours.length || hours.some((h) => !Number.isInteger(h) || h < 0 || h > 23)) {
-    throw new Error(`FREE_RANGE_HOURS_UTC must be hours 0 to 23, comma-separated, got ${opt('FREE_RANGE_HOURS_UTC', '')}`);
+  const tz = opt('FREE_RANGE_TZ', 'America/New_York');
+  try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); } catch {
+    throw new Error(`FREE_RANGE_TZ must be an IANA time zone like America/New_York, got ${tz}`);
   }
+  const window = parseWindow(opt('FREE_RANGE_WINDOW', '9-22'));
+  if (!window) throw new Error(`FREE_RANGE_WINDOW must be local hours like 9-22, at least an hour long, got ${opt('FREE_RANGE_WINDOW', '')}`);
+  const perDay = parseRange(opt('FREE_RANGE_WANDERS_PER_DAY', '1-3'));
+  if (!perDay) throw new Error(`FREE_RANGE_WANDERS_PER_DAY must be a number or a range like 1-3, at most 8, got ${opt('FREE_RANGE_WANDERS_PER_DAY', '')}`);
+  const minGapMinutes = num('FREE_RANGE_MIN_GAP_MINUTES', 90);
+  if (!(minGapMinutes >= 15 && minGapMinutes <= 720)) throw new Error(`FREE_RANGE_MIN_GAP_MINUTES must be 15 to 720, got ${minGapMinutes}`);
   const ideasPerWander = num('FREE_RANGE_IDEAS_PER_WANDER', 2);
   const maxOpen = num('FREE_RANGE_MAX_OPEN', 4);
   for (const [name, v] of [['FREE_RANGE_IDEAS_PER_WANDER', ideasPerWander], ['FREE_RANGE_MAX_OPEN', maxOpen]]) {
@@ -434,7 +463,13 @@ function parseFreeRange() {
   }
   return {
     mode,
-    hours: [...new Set(hours)].sort((a, b) => a - b),
+    // Each day's wanders are picked at random inside the window, at least minGapMs apart.
+    tz,
+    window,
+    perDay,
+    minGapMs: minGapMinutes * 60 * 1000,
+    // The fixed hours this replaced; set, they are ignored and the log says so.
+    legacyHoursSet: Boolean(opt('FREE_RANGE_HOURS_UTC', '')),
     // Ideas one wander may DM; a wander is skipped while this many are waiting on an answer.
     ideasPerWander,
     maxOpen,

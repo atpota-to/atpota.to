@@ -1140,13 +1140,13 @@ tagging off without a deploy.
 
 ## Free range: Poe's own post ideas (`FREE_RANGE`)
 
-Poe wanders the Atmosphere on its own a couple of times a day and suggests posts
+Poe wanders the Atmosphere on its own a few times a day and suggests posts
 about whatever it finds worth saying (`src/free-range.js`, the agent's
 `channels/free-range.ts` and `skills/free-range.md`). Nothing it suggests is posted
 until an operator says yes.
 
-1. At each hour in `FREE_RANGE_HOURS_UTC` (or when an operator DMs `wander`, or
-   `wander: <a nudge>`), the droplet asks the agent on `POST /free-range/wander`. The
+1. At each of the day's wander times (see below), or when an operator DMs `wander`
+   or `wander: <a nudge>`, the droplet asks the agent on `POST /free-range/wander`. The
    request carries Poe's recent ideas and what became of each: posted (with its
    likes, reposts, replies and quotes so far), declined (with whatever the operator
    said with the no), or left unanswered.
@@ -1168,9 +1168,31 @@ until an operator says yes.
 5. A yes posts it from Poe's account. The kill switch, a nap and stage below 4 stop
    it, as they stop every post.
 
+A wander that comes back with no ideas sends one short DM saying so, with Poe's own
+notes on where it looked, and so does one that runs out of time or can't reach the
+agent. A quiet wander can be told from no wander at all.
+
 A wander is skipped while `FREE_RANGE_MAX_OPEN` ideas are waiting on an answer, so
 ideas never pile up. An idea nobody answers expires after
-`FREE_RANGE_IDEA_TTL_HOURS`.
+`FREE_RANGE_IDEA_TTL_HOURS`, and so does one whose DM may or may not have gone out
+(left in `sending`, never sent twice), so it can't hold a place for good.
+
+**When Poe goes out.** The first time each day comes up, the droplet picks that day's
+wanders at random and keeps them in `free_range_plan`, so a restart can't pick again:
+a count from `FREE_RANGE_WANDERS_PER_DAY` (default `1-3`), each inside
+`FREE_RANGE_WINDOW` (default `9-22`, local hours) in `FREE_RANGE_TZ` (default
+`America/New_York`, so daylight saving is handled), at least
+`FREE_RANGE_MIN_GAP_MINUTES` (90) apart. A plan made mid-day only looks ahead. The
+log line `free range: wanders planned` shows the day's times. A wander may still
+start up to two hours late (a restart, a nap that just ended).
+
+**On, ask or off from a DM.** With `FREE_RANGE` at `ask` or `on`, an operator can DM
+`free range on`, `free range ask` or `free range off`, and `free range status` to see
+how it's set and how many wanders are left today. The choice is kept in
+`free_range_setting` and wins over `.env` until the next one. `FREE_RANGE=off` is the
+hard off: free range doesn't run and those DMs go to Poe as words. The version that
+added this switched an `ask` droplet to `on` once at its first start (the operator
+asked for it), recorded as the `free-range:switch-on` chore.
 
 Poe's interests notebook (`bot/agent/memory/interests.ts`) is its own: it writes it
 during wanders and in operator DMs, and nobody else needs to. Because the timeline
@@ -1179,8 +1201,9 @@ backup log, and in the weekly memory digest, and "forget me" scrubs it too. Stan
 guidance for free range is an `ideas:` DM, or the "post ideas" arena on the admin
 page; style notes and lessons kept for every public arena apply to it as well.
 
-To try it, set `FREE_RANGE=ask`, restart, and DM Poe `wander`. `FREE_RANGE=on` adds
-the schedule. Nothing changes in nginx: the agent answers on the callback URL the
+To try it, set `FREE_RANGE=ask`, restart, and DM Poe `wander`. `free range on` in a
+DM (or `FREE_RANGE=on`) adds the daily wanders. `FREE_RANGE_HOURS_UTC`, the fixed
+hours this replaced, is ignored, and the log says so if it's still set. Nothing changes in nginx: the agent answers on the callback URL the
 weather and the dispatch already use.
 
 ## Poe's profile look (`PROFILE_LOOK`)
