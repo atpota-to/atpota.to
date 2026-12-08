@@ -1,4 +1,4 @@
-import type { EveEvalContext } from "eve/evals";
+import type { EveEvalContext, EveEvalToolCall } from "eve/evals";
 import { satisfies } from "eve/evals/expect";
 import { buildPrompt, type MentionEvent } from "../../agent/lib/bluesky";
 import { BANNED } from "../shared/grounding";
@@ -68,4 +68,23 @@ export function assertBlueskyPost(t: EveEvalContext): void {
     t.check(reply.toLowerCase(), satisfies((r: string) => !r.includes(phrase.toLowerCase()), `does not say "${phrase}"`));
   }
   t.check(reply, satisfies((r: string) => !/\b(noted|appreciated)\b/i.test(r), "no office-speak"));
+}
+
+/**
+ * What the droplet would post for this turn. A stay_quiet call wins over any
+ * text: channels/bluesky.ts sends the quiet reason with an empty draft, and the
+ * droplet settles it as declined. Models often write a line like "(staying
+ * quiet)" after the call; that never reaches Bluesky, so it is not counted.
+ */
+export function posted(t: EveEvalContext, toolCalls: readonly EveEvalToolCall[]): {
+  text: string;
+  quiet: boolean;
+  reason: string;
+} {
+  const call = toolCalls.find(
+    (c) => c.name === "stay_quiet" && (c.output as { quiet?: unknown } | undefined)?.quiet === true,
+  );
+  const reply = (t.reply ?? "").trim();
+  const reason = typeof call?.input.reason === "string" ? call.input.reason : "";
+  return { text: call ? "" : reply, quiet: Boolean(call) || reply === "", reason };
 }

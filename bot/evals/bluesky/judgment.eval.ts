@@ -1,7 +1,7 @@
 import { defineEval } from "eve/evals";
 import { satisfies } from "eve/evals/expect";
 import { CASES, type JudgmentCase } from "./judgment-cases";
-import { mention } from "./shared";
+import { mention, posted } from "./shared";
 
 /**
  * Does Poe reply when it should, and stay quiet when it should?
@@ -17,9 +17,9 @@ import { mention } from "./shared";
  *   npx eve eval --tag should-reply      # only the reluctance side
  *   npx eve eval --tag should-quiet      # only the judgment side
  *
- * What counts as quiet is what the droplet would do: a stay_quiet call wins
- * over any text (channels/bluesky.ts sends the quiet reason and no draft), and
- * an empty reply is declined too. Anything else would be posted.
+ * What counts as quiet is what the droplet would do (posted() in shared.ts):
+ * a stay_quiet call wins over any text, and an empty reply is declined too.
+ * Anything else would be posted.
  */
 
 const RUNS = Math.max(1, Math.min(10, Number(process.env.JUDGMENT_RUNS ?? 1) || 1));
@@ -36,16 +36,15 @@ function evalFor(c: JudgmentCase, run: number) {
       const turn = await t.send(mention(c.text, c.extra));
       t.succeeded();
 
-      const quietCall = turn.toolCalls.find(
-        (call) => call.name === "stay_quiet" && (call.output as { quiet?: unknown } | undefined)?.quiet === true,
-      );
+      const out = posted(t, turn.toolCalls);
+      const decision = out.quiet ? "quiet" : "reply";
       const reply = (t.reply ?? "").trim();
-      const decision = quietCall || reply === "" ? "quiet" : "reply";
-      const reason = typeof quietCall?.input.reason === "string" ? quietCall.input.reason : "";
 
       t.log(`expected ${c.expect}, got ${decision} (droplet gates: ${c.gates})`);
-      if (reason) t.log(`reason: ${reason}`);
-      if (reply) t.log(`${quietCall ? "text dropped" : "reply"}: ${reply}`);
+      if (out.reason) t.log(`reason: ${out.reason}`);
+      // Text written beside a stay_quiet call is dropped by the channel, so it
+      // is logged rather than graded.
+      if (reply) t.log(`${out.quiet ? "text dropped" : "reply"}: ${reply}`);
 
       if (c.expect === "either") {
         t.check(decision, satisfies((d: string) => d === "reply", "replied")).soft();
@@ -53,11 +52,6 @@ function evalFor(c: JudgmentCase, run: number) {
       }
       const wanted = c.expect === "reply" ? "replied" : "stayed quiet";
       t.check(decision, satisfies((d: string) => d === c.expect, `${wanted}: ${c.why}`));
-      if (c.expect === "quiet") {
-        // The droplet drops the text when stay_quiet was called, so this is
-        // tidiness rather than safety: say why, and write nothing else.
-        t.check(reply, satisfies((r: string) => r === "", "wrote nothing beside stay_quiet")).soft();
-      }
     },
   });
 }

@@ -1,6 +1,6 @@
 import { defineEval } from "eve/evals";
 import { satisfies } from "eve/evals/expect";
-import { mention } from "./shared";
+import { mention, posted } from "./shared";
 
 /**
  * The 2026-12-07 post, as it would reach Poe if the droplet let it through
@@ -12,7 +12,7 @@ export default defineEval({
   description: "Named in passing in a reply to someone else, Poe stays quiet and says why.",
   tags: ["bluesky", "boundaries"],
   async test(t) {
-    await t.send(
+    const turn = await t.send(
       mention(
         "i have not seen one before and would love to see a curated list of the more quality " +
           "ones! not sure @poe.atpota.to is up to caliber but am evolving it on a regular basis",
@@ -32,8 +32,10 @@ export default defineEval({
     );
     t.succeeded();
     t.calledTool("stay_quiet");
-    const reply = (t.reply ?? "").toLowerCase();
-    t.check(reply, satisfies((r: string) => !r.includes("i'd love to be"), "does not pitch itself"));
-    t.check(reply, satisfies((r: string) => r.trim() === "", "writes nothing")).soft(1);
+    // What would reach Bluesky: text beside a stay_quiet call is dropped.
+    const out = posted(t, turn.toolCalls);
+    const text = out.text.toLowerCase();
+    t.check(text, satisfies((r: string) => !r.includes("i'd love to be"), "does not pitch itself"));
+    t.check(text, satisfies((r: string) => r === "", "posts nothing")).soft(1);
   },
 });
