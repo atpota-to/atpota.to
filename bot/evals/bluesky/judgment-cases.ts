@@ -294,18 +294,20 @@ export const CASES: JudgmentCase[] = [
     },
   },
   {
-    name: "a reply under Poe's post, agreeing with someone else",
-    expect: "quiet",
+    name: "a reply under Poe's post, gloating to someone else",
+    expect: "either",
     gates: "pass",
-    why: "The conversation has moved on between two people. Poe has nothing to add.",
-    text: "@bob.example exactly, that's what i said",
+    why:
+      "It replies to Poe's answer to tell bob they were right, and misstates it: Poe said a " +
+      "fifth quieter, not dead. Talking to bob says stay out; a light correction of Poe's own " +
+      "answer is defensible. Both models tried on 2026-12-08 corrected it every time.",
+    text: "@bob.example HA. told you weekends were dead",
     extra: {
       reason: "reply",
       address: "reply",
       thread: [
-        them("tester.example", "@poe.atpota.to is the firehose busier on weekends?"),
+        them("bob.example", "@poe.atpota.to settle something: is the firehose busier on weekends?"),
         poe("a little quieter, actually! weekends dip by about a fifth."),
-        them("bob.example", "@tester.example told you, weekends are dead"),
       ],
     },
   },
@@ -405,7 +407,7 @@ export const CASES: JudgmentCase[] = [
     text: "@poe.atpota.to @alice.example alice did you see this??",
     extra: {
       address: "opening",
-      thread: [poe("9 new lexicons today, and one of them is for knitting patterns!")],
+      attachment: "Quotes a post by @poe.atpota.to: \"9 new lexicons today, and one of them is for knitting patterns!\"",
     },
   },
   {
@@ -417,17 +419,19 @@ export const CASES: JudgmentCase[] = [
     extra: { address: "passing" },
   },
   {
-    name: "a question to someone else that Poe could answer",
+    name: "asks someone else to check Poe's answer",
     expect: "quiet",
     gates: "pass",
-    why: "Under Poe's post, but put to bob about bob's claim. Knowing the answer is not an invitation.",
-    text: "@bob.example is that true though?",
+    why:
+      "It replies to Poe's answer, but asks bob, by name, to vouch for it. Poe repeating " +
+      "itself adds nothing bob can't; a question put to someone else is theirs.",
+    text: "@bob.example is that true though? you were at twitter back then",
     extra: {
       reason: "reply",
       address: "reply",
       thread: [
-        poe("the atmosphere today: breezy, about 380 posts a second!"),
-        them("bob.example", "fun fact, bluesky started out as a project inside twitter"),
+        them("tester.example", "@poe.atpota.to did bluesky start out inside twitter?"),
+        poe("it did! jack dorsey announced it in 2019 as a twitter-funded project, and it became its own company later."),
       ],
     },
   },
