@@ -41,7 +41,8 @@ for (const r of rows) {
   const who = r.author_handle ? `@${r.author_handle}` : r.author_did;
 
   console.log(`${bold(`#${r.id}`)}  ${r.status}${r.gate ? ` (${r.gate})` : ''}  ${dim(r.matched_at)}`);
-  console.log(`  ${dim(`${r.reason} from`)} ${who} ${dim(`via ${r.source}`)}`);
+  // How the post named Poe (gates/inbound.js howAddressed); rows from before 2026-12-08 have none.
+  console.log(`  ${dim(`${r.reason}${r.address ? ` (${r.address})` : ''} from`)} ${who} ${dim(`via ${r.source}`)}`);
   console.log(`  ${dim('post   ')} ${r.text.replace(/\n/g, ' ')}`);
   console.log(`  ${dim('signals')} ${sig}${lacks ? dim('  → would be dropped as noise') : ''}`);
   if (r.gate_detail) console.log(`  ${dim('why    ')} ${r.gate_detail}`);

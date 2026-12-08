@@ -100,9 +100,18 @@ export function hasQuestionMark(text) {
   return /[?？]/.test(text);
 }
 
-export function hasRequestShape(text) {
-  const t = ` ${text.toLowerCase().replace(/[^\p{L}\p{N}'; ]+/gu, ' ').replace(/\s+/g, ' ')} `;
-  return REQUEST_WORDS.some((w) => t.includes(` ${w} `) || t.includes(` ${w}`));
+/**
+ * Does the text contain a request word?
+ *
+ * By default a word also matches as the start of a longer one, so "how" is in
+ * "however", "help" in "helpful" and "who" in "whole". That looseness is right
+ * where it is used to protect someone (stopPhrase: "how do I opt out" must not
+ * opt anyone out) and wrong where it decides that a post named in passing is
+ * asking us something, so `wholeWords` turns it off.
+ */
+export function hasRequestShape(text, { wholeWords = false } = {}) {
+  const t = ` ${text.toLowerCase().replace(/[‘’]/g, "'").replace(/[^\p{L}\p{N}'; ]+/gu, ' ').replace(/\s+/g, ' ')} `;
+  return REQUEST_WORDS.some((w) => t.includes(` ${w} `) || (!wholeWords && t.includes(` ${w}`)));
 }
 
 /**
@@ -215,6 +224,182 @@ export function opensWithUs(text, offset) {
   return words.every((w) => GREETING_WORDS.has(w));
 }
 
+// --- How a post speaks to us -------------------------------------------------
+//
+// A mention is not one thing. Over Poe's public replies from 2026-09-29 to
+// 2026-12-07, of 124 posts it answered, 91 replied to it, 17 opened with its
+// handle and 16 named it mid-sentence. Ten of those sixteen came from the
+// people who run it or from @atpota.to, announcing something ("issue 2 of
+// @poe.atpota.to's weekly atmosphere newsletter just dropped"), and on
+// 2026-12-07 a reply to somebody else ("not sure @poe.atpota.to is up to
+// caliber") had Poe pitching itself into their conversation. Three of the
+// sixteen asked Poe anything, and two of those three set the handle off with
+// commas: "happy halloween Saturday night, @poe.atpota.to! right now, how many…"
+//
+// Every one of the sixteen passed the substance gate on length alone. So how a
+// post speaks to us is worked out here, in code, from the signed record. The
+// substance gate uses it, and the agent is told it, so the judgment it makes on
+// top of these gates starts from the same facts.
+
+export const ADDRESS = Object.freeze({
+  REPLY: 'reply',                 // a reply to one of our posts
+  OPENING: 'opening',             // our handle first, or after nothing but a greeting
+  VOCATIVE: 'vocative',           // our handle set off on its own: "happy halloween, @poe.atpota.to!"
+  NAMED: 'named',                 // handle in passing, but our name speaks to us: "Poe can you…"
+  ADDRESS_BLOCK: 'address_block', // in the run of handles a reply opens with, after other people's
+  PASSING: 'passing',             // named mid-sentence: talked about, not to
+});
+export const ADDRESS_KINDS = Object.values(ADDRESS);
+
+// Global, for replace(); HANDLE_AT_END is for testing one word, without the
+// lastIndex state a global regex carries between test() calls.
+const HANDLE_RE = /@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+/gi;
+const HANDLE_AT_END = /@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
+
+/** The text before and after our mention, from the facet's byte span. */
+function aroundMention(text, start, end, handle) {
+  const bytes = Buffer.from(text ?? '', 'utf8');
+  const before = bytes.subarray(0, start).toString('utf8');
+  let after;
+  if (typeof end === 'number' && end > start) {
+    after = bytes.subarray(end).toString('utf8');
+  } else {
+    // No byteEnd (a test, or a malformed facet): take the handle off the front.
+    const rest = bytes.subarray(start).toString('utf8');
+    const esc = String(handle ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const own = esc ? new RegExp(`^@${esc}(?![a-z0-9-])`, 'i').exec(rest) : null;
+    const any = /^@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*/i.exec(rest);
+    after = rest.slice((own ?? any)?.[0].length ?? 0);
+  }
+  return { before, after };
+}
+
+// Words that put a handle in a list or a credit rather than speak to it, when
+// they come right before the punctuation: "cc: @poe.atpota.to", "via: @…".
+const NOT_VOCATIVE_LEADS = new Set(['cc', 'fyi', 'via', 'ht', 'h/t', 'see', 'ft', 'feat', 'featuring', 'by', 'from', 'with', 'and', 'or']);
+
+/**
+ * Is our handle set off on its own, the way a name is when someone speaks to
+ * you mid-post? "happy halloween Saturday night, @poe.atpota.to! right now…",
+ * "good morning from the Philippines, @poe.atpota.to!", "is this right?
+ * @poe.atpota.to". Before it: punctuation. After it: punctuation or the end of
+ * the post, with nothing but emoji in between. Not when it sits in a list of
+ * handles, and not after "cc:" or "via:".
+ */
+export function isVocative(text, start, end, handle) {
+  if (typeof start !== 'number' || start <= 0) return false;
+  const { before, after } = aroundMention(text, start, end, handle);
+  const lead = before.replace(/[ \t]+$/, '');   // spaces only: a line break counts as punctuation
+  if (!/[,;:!?.\n—–]$/.test(lead)) return false;
+  const beforePunct = lead.replace(/[,;:!?.\n—–\s]+$/, '');
+  if (HANDLE_AT_END.test(beforePunct)) return false;   // "@a, @poe.atpota.to!" is a list
+  const lastWord = (beforePunct.toLowerCase().match(/[\p{L}\p{N}/]+$/u) ?? [''])[0];
+  if (NOT_VOCATIVE_LEADS.has(lastWord)) return false;
+  // Up to the next punctuation, or the end: no words, and no further handle
+  // right after it ("@a, @poe.atpota.to, @b" is a list).
+  const m = /^([^,;:!?.\n]*)([,;:!?.\n]|$)/.exec(after);
+  if (!m || /[\p{L}\p{N}@']/u.test(m[1])) return false;
+  const next = after.slice(m[0].length).trimStart();
+  return !next.startsWith('@');
+}
+
+/** The name the account goes by in prose: the first label of its handle ("poe"). */
+export function botName(handle) {
+  const first = String(handle ?? '').toLowerCase().split('.')[0];
+  return /^[a-z][a-z0-9-]{2,}$/.test(first) ? first : null;
+}
+
+/**
+ * Does the post speak to us by name, outside the handle? "There is also
+ * @poe.atpota.to who can answer questions… For instance Poe can you introduce
+ * yourself?" names the handle in passing and then turns to it. Strict on
+ * purpose: "Poe now monitors…", "poe can say hi to your chat" and "poe's
+ * newsletter" are about us, and none of them match.
+ */
+export function addressesByName(text, handle) {
+  const name = botName(handle);
+  if (!name) return false;
+  const n = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const t = String(text ?? '').replace(/[‘’]/g, "'").replace(HANDLE_RE, ' ');
+  const greet = '(?:hey|hi|hello|hiya|heya|yo|oi|ok|okay|so|thanks|thank you|ty)';
+  const patterns = [
+    // "Poe, what's…", "ok poe: summarise this" at the start of a sentence.
+    new RegExp(`(?:^|[.!?\\n]\\s*)(?:${greet}[,!]?\\s+)?${n}\\s*[,:]\\s*\\S`, 'i'),
+    // "Poe can you…", "poe, would you…" anywhere.
+    new RegExp(`\\b${n},?\\s+(?:can|could|would|will|do|did) you\\b`, 'i'),
+    // "hey poe", "thanks poe", not "hey poe's fans".
+    new RegExp(`\\b${greet}[,!]?\\s+${n}\\b(?!')`, 'i'),
+    // "what do you think, poe?"
+    new RegExp(`,\\s*${n}\\s*[?!]`, 'i'),
+    // "poe please…"
+    new RegExp(`\\b${n},?\\s+please\\b`, 'i'),
+  ];
+  return patterns.some((re) => re.test(t));
+}
+
+/**
+ * How this post speaks to us: one of ADDRESS. Everything comes from the signed
+ * record (the reply ref and the mention facet), never from what the text says
+ * about itself, except `named`, which only ever widens what reaches the agent.
+ */
+export function howAddressed(match, handle) {
+  if (match.reason === 'reply') return ADDRESS.REPLY;
+  const start = match.botMentionOffset;
+  const end = match.botMentionEnd;
+  if (opensWithUs(match.text, start)) return ADDRESS.OPENING;
+  if (isAddressedTo(match.text, start)) return ADDRESS.ADDRESS_BLOCK;
+  if (isVocative(match.text, start, end, handle)) return ADDRESS.VOCATIVE;
+  if (addressesByName(match.text, handle)) return ADDRESS.NAMED;
+  return ADDRESS.PASSING;
+}
+
+/**
+ * The sentence our handle sits in, as text. Sentences end at . ! ? followed by
+ * a space or the end, or at a line break, so the dots inside a handle, a domain
+ * or an NSID do not split one.
+ */
+export function mentionSentence(text, start) {
+  const t = String(text ?? '');
+  if (typeof start !== 'number' || start < 0) return t;
+  const at = Buffer.from(t, 'utf8').subarray(0, start).toString('utf8').length;
+  const re = /[.!?]+(?=\s|$)\s*|\n+/g;
+  let from = 0;
+  for (let m = re.exec(t); m; m = re.exec(t)) {
+    const to = m.index + m[0].length;
+    if (at < to) return t.slice(from, to);
+    from = to;
+  }
+  return t.slice(from);
+}
+
+/**
+ * The substance gate for a mention in passing: our handle mid-sentence, not
+ * set off, not used to speak to us. Length says nothing here, because a long
+ * post that names us is usually a long post about something else, and that was
+ * every one of the sixteen above. What lets one through:
+ *
+ *   - a question mark or a request word in the sentence that names us, so
+ *     "anyone know how lexicons work? maybe @poe.atpota.to can help" passes and
+ *     "has anyone made a list of good bots? not sure @poe.atpota.to counts"
+ *     does not. Request words match whole: "however" is not "how".
+ *   - an identifier anywhere (a DID, an at:// URI, an NSID, a URL), as before,
+ *     except other people's @handles: those are who is talking, not something
+ *     to look up.
+ *
+ * Passing this gate does not mean an answer. The agent is told it was named in
+ * passing and decides for itself whether a reply is wanted (bot/agent/lib/bluesky.ts).
+ */
+export function lacksPassingSubstance(text, start, handle) {
+  const sentence = mentionSentence(text, start).replace(HANDLE_RE, ' ');
+  const rest = String(text ?? '').replace(HANDLE_RE, ' ');
+  const signals = {
+    question: hasQuestionMark(sentence),
+    request: hasRequestShape(sentence, { wholeWords: true }),
+    identifier: hasIdentifier(rest),
+  };
+  return { lacks: !(signals.question || signals.request || signals.identifier), signals, sentence: sentence.trim() };
+}
+
 /**
  * The substance gate for a post that speaks to us directly: a reply to one of
  * our posts, or a mention that opens with our handle.
@@ -267,8 +452,14 @@ function fail(gate, detail, extra = {}) {
 }
 const PASS = { ok: true };
 
+// The kinds of address that speak to us directly, for an account whose
+// opening mentions are taken as addressed (gates.openingMentionsAreAddressed).
+const DIRECT_MENTIONS = new Set([ADDRESS.OPENING, ADDRESS.VOCATIVE, ADDRESS.NAMED]);
+
 /**
- * Run every inbound gate, in order.
+ * Run every inbound gate, in order. The verdict always carries `address`, how
+ * the post speaks to us (see howAddressed), so the pipeline can keep it and
+ * hand it to the agent.
  *
  * deps: {
  *   now, botDid, botHandle, gates,
@@ -277,6 +468,11 @@ const PASS = { ok: true };
  * }
  */
 export function evaluateInbound(match, deps) {
+  const address = ADDRESS_KINDS.includes(match.address) ? match.address : howAddressed(match, deps.botHandle);
+  return { ...runInboundGates(match, deps, address), address };
+}
+
+function runInboundGates(match, deps, address) {
   const g = deps.gates;
   const now = deps.now ?? new Date();
 
@@ -347,17 +543,39 @@ export function evaluateInbound(match, deps) {
     if (!hit) return fail('language', `langs ${match.langs.join(',')} not in ${supported.join(',')}`);
   }
 
-  // 7. Substance. The most consequential gate in the service. A post that
-  //    speaks to us directly is judged on whether it is only a pleasantry, not
-  //    on length: see lacksAddressedSubstance.
-  const speaksToUs = match.reason === 'reply'
-    || (g.openingMentionsAreAddressed && opensWithUs(match.text, match.botMentionOffset));
+  // 7. Substance. The most consequential gate in the service, and it depends
+  //    on how the post speaks to us (howAddressed):
+  //
+  //    - speaking to us (a reply, our handle first, set off by commas, or our
+  //      name): judged on whether it is only a pleasantry, not on length. See
+  //      lacksAddressedSubstance.
+  //    - named in passing: never answered for the people who run Poe, who know
+  //      to open with the handle when they want it, and who name it all the
+  //      time while telling other people about it. For anyone else, a question
+  //      or request has to sit near the mention. See lacksPassingSubstance.
+  //    - in the run of handles a reply opens with: the old test, length
+  //      included, because there the post is addressed and only the order of
+  //      the handles is in doubt.
+  const speaksToUs = address === ADDRESS.REPLY
+    || (g.openingMentionsAreAddressed && DIRECT_MENTIONS.has(address));
   if (speaksToUs) {
     const sub = lacksAddressedSubstance(match.text, deps.botHandle, { hasEmbed: match.hasEmbed });
     if (sub.lacks) {
       return fail('substance', sub.signals.words
         ? 'only a pleasantry'
         : 'no words and nothing attached', { signals: sub.signals });
+    }
+  } else if (address === ADDRESS.PASSING) {
+    const own = Array.isArray(g.ownAccounts) && g.ownAccounts.includes(match.authorDid);
+    if ((admin || own) && !g.answerOperatorsInPassing) {
+      return fail('operator_in_passing',
+        `named in passing by ${admin ? 'one of the people who run Poe' : 'an account they run'}; open with the handle to ask it something`);
+    }
+    const sub = lacksPassingSubstance(match.text, match.botMentionOffset, deps.botHandle);
+    if (sub.lacks) {
+      return fail('substance', 'named in passing, with no question or request near the mention', {
+        signals: sub.signals,
+      });
     }
   } else {
     const sub = lacksSubstance(match.text, deps.botHandle, g.substanceMinChars);
@@ -385,8 +603,8 @@ export function evaluateInbound(match, deps) {
     // A crowd alone is not enough. Person A and B discussing atproto and tagging
     // the potato in to settle it is the whole point of this bot, and in a busy
     // thread their reply carries every participant's handle. So this only fires
-    // when we are ALSO not in the address block -- named in passing, in a list.
-    const addressed = isAddressedTo(match.text, match.botMentionOffset);
+    // when we are ALSO named in passing -- in a list, not spoken to.
+    const addressed = address !== ADDRESS.PASSING;
     if (unique.length > g.maxOtherMentions && !addressed) {
       return fail('mention_crowd',
         `named in passing among ${unique.length} other accounts, cap ${g.maxOtherMentions}`);

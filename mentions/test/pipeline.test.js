@@ -310,6 +310,54 @@ test('an empty draft is Poe staying quiet: settled as declined, never re-run', a
   assert.equal(db.stuckRows(later, 5, later).some((r) => r.id === row.id), false);
 });
 
+test('a stay_quiet keeps its reason with the decline, and wins over any text sent with it', async () => {
+  const stats = freshStats();
+  await pipeline.processMatch(makeMatch({ rkey: '3mvsQUIET00002' }), stats);
+  const row = db.db.prepare('SELECT * FROM queue WHERE rkey = ?').get('3mvsQUIET00002');
+  db.setStatus(row.id, 'sent_to_agent', { sent_at: db.nowIso(), attempts: 1 });
+
+  await withCallbackServer(stats, async (post) => {
+    const res = await post({
+      key: 'quiet:2', threadRoot: row.thread_root, postUri: row.uri, attempt: 1,
+      text: 'staying out of this one!', links: [],
+      quiet: { reason: '  they were telling grace about me,\n not asking me anything  ' },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.declined, true);
+  });
+
+  const after = db.getQueueRow(row.id);
+  assert.equal(after.status, 'declined');
+  assert.equal(after.gate, 'silence');
+  assert.equal(after.draft_text, '', 'the text that came with it is never kept as a draft');
+  assert.equal(after.gate_detail, 'poe chose not to reply: they were telling grace about me, not asking me anything');
+  assert.equal(stats.drafts, 0);
+});
+
+test('callback validation: quiet must be an object, and its reason is clipped', () => {
+  const base = { key: 'k', threadRoot: 'at://x', postUri: 'at://did:plc:a/app.bsky.feed.post/new', attempt: 1, text: '' };
+  assert.equal(callback.validateCallback({ ...base, quiet: 'yes' }).ok, false);
+  assert.equal(callback.validateCallback({ ...base, quiet: [] }).ok, false);
+  const long = callback.validateCallback({ ...base, quiet: { reason: 'x'.repeat(1000) } });
+  assert.equal(long.value.quiet.reason.length, 300);
+  assert.deepEqual(callback.validateCallback({ ...base, quiet: {} }).value.quiet, { reason: '' });
+  assert.equal(callback.validateCallback(base).value.quiet, null);
+});
+
+test('the queue row records how the post spoke to Poe', async () => {
+  const stats = freshStats();
+  await pipeline.processMatch(makeMatch({ rkey: '3mvsADDR000001', text: '@atpota.to what is a lexicon?' }), stats);
+  assert.equal(db.db.prepare('SELECT address FROM queue WHERE rkey = ?').get('3mvsADDR000001').address, 'opening');
+  // The fixture puts the mention facet at the start of the text, so a test of
+  // a mid-sentence mention says where it is.
+  const m = makeMatch({ rkey: '3mvsADDR000002', text: 'cc @atpota.to' });
+  m.botMentionOffset = 3; m.botMentionEnd = 13;
+  await pipeline.processMatch(m, stats);
+  const row = db.db.prepare('SELECT address, status, gate FROM queue WHERE rkey = ?').get('3mvsADDR000002');
+  assert.equal(row.address, 'passing');
+  assert.equal(row.status, 'gated_out');
+});
+
 test('a failed turn is retried at the next sweep, and the last attempt fails with its reason', async () => {
   const stats = freshStats();
   await pipeline.processMatch(makeMatch({ rkey: '3mvsFAILED0001' }), stats);

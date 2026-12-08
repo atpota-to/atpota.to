@@ -311,6 +311,11 @@ try { db.exec('ALTER TABLE queue ADD COLUMN upstream_uri TEXT'); }
 catch { /* column already present */ }
 try { db.exec('ALTER TABLE queue ADD COLUMN thread_context TEXT'); }
 catch { /* column already present */ }
+// How the post spoke to Poe (gates/inbound.js ADDRESS): reply, opening,
+// vocative, named, address_block or passing. Kept so a later dispatch can tell
+// the agent, and so a review can see why a mention was or wasn't answered.
+try { db.exec('ALTER TABLE queue ADD COLUMN address TEXT'); }
+catch { /* column already present */ }
 // The lesson's record key in the potato's repo, once it is published there.
 try { db.exec('ALTER TABLE lessons ADD COLUMN rkey TEXT'); }
 catch { /* column already present */ }
@@ -456,8 +461,8 @@ const qInsertQueue = db.prepare(`
   INSERT INTO queue (
     did, rkey, uri, cid, author_did, author_handle, text, reason, langs,
     record_created, thread_root, root_uri, root_cid, parent_uri, parent_cid,
-    upstream_uri, status, source, matched_at
-  ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    upstream_uri, address, status, source, matched_at
+  ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
   ON CONFLICT(did, rkey) DO NOTHING
 `);
 
@@ -466,10 +471,15 @@ export function enqueue(m, status = 'matched') {
     m.did, m.rkey, m.uri, m.cid, m.authorDid, m.authorHandle ?? null, m.text, m.reason,
     m.langs ? JSON.stringify(m.langs) : null, m.recordCreated ?? null,
     m.threadRoot, m.rootUri, m.rootCid, m.parentUri, m.parentCid,
-    m.upstreamUri ?? null, status, m.source, nowIso()
+    m.upstreamUri ?? null, m.address ?? null, status, m.source, nowIso()
   );
   if (res.changes === 0) return null;
   return Number(res.lastInsertRowid);
+}
+
+/** Record how a queued post spoke to Poe, once the inbound gates have worked it out. */
+export function setAddress(id, address) {
+  db.prepare(`UPDATE queue SET address = ? WHERE id = ? AND address IS NULL`).run(address ?? null, id);
 }
 
 export function setStatus(id, status, extra = {}) {

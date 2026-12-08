@@ -192,6 +192,14 @@ every URL its tools return from `action.result`, keeps the last non-empty
 assistant text block, and hands the draft plus those links to the droplet once
 at `turn.completed`.
 
+Poe can also decide not to reply. The `stay_quiet` tool records a reason, the
+channel notices its result in `action.result`, and `turn.completed` then sends
+an empty draft with `quiet: { reason }` whatever text the model wrote after it,
+so "ok, staying out of this one!" can never be posted. A turn that fails after
+`stay_quiet` is settled as quiet rather than retried. The droplet's `address`
+field (how the post named Poe: in passing, at the start, as a reply...) is what
+the prompt uses to frame that decision.
+
 It is written against eve **0.58.1**. Four things in the original sketch were
 wrong and were caught by the compiler rather than by reading the docs:
 

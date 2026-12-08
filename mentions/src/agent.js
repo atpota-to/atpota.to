@@ -40,6 +40,11 @@ export async function sendMention(row, {
     // otherwise, and without it, it looked up "@poe.atpota.to", found a DID
     // it did not recognise as its own, and decided a hello was not for it.
     account: { handle: config.botHandle, did: config.botDid },
+    // How the post speaks to it, from the signed record (gates/inbound.js
+    // howAddressed): replying to it, opening with its handle, naming it in
+    // passing... The agent decides whether a reply is wanted, and "a post that
+    // names you is talking to you" was wrong for the passing ones.
+    ...(row.address ? { address: row.address } : {}),
     ...(context?.text ? { text: context.text } : {}),
     ...(context?.attachment ? { attachment: context.attachment } : {}),
     ...(context?.images?.length ? { images: context.images } : {}),

@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { defineChannel, POST, type Session } from "eve/channels";
+import { toolResultFrom } from "eve/tools";
 import {
   MAX_TRACKED_LINKS,
   MentionEvent,
@@ -10,6 +11,7 @@ import {
   secretMatches,
 } from "../lib/bluesky";
 import { describeImages } from "../lib/vision";
+import stayQuiet from "../tools/stay_quiet";
 
 const APPROVAL_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const scanResponse = z.strictObject({
@@ -107,8 +109,9 @@ export default defineChannel({
 
   // Assistant text accumulates here as blocks finalize, and is sent once the
   // turn completes. See the note in agent-spec/09 on why not message.completed.
+  // `quiet` is the reason Poe gave stay_quiet this turn, or null when it didn't.
   state: {
-    draft: "", links: [] as string[],
+    draft: "", links: [] as string[], quiet: null as null | string,
     origin: null as null | {
       sessionId: string; turnId: string; postUri: string; threadRoot: string; attempt: number;
     },
@@ -206,6 +209,7 @@ export default defineChannel({
     // refuse a correct link the retry merely repeated.
     "turn.started"(event, channel, ctx) {
       channel.state.draft = "";
+      channel.state.quiet = null;
       const caller = ctx.session.auth.current;
       const postUri = caller?.attributes?.postUri;
       const threadRoot = caller?.attributes?.threadRoot;
@@ -255,6 +259,11 @@ export default defineChannel({
     // Every URL a tool returned this turn. The droplet uses it to reject a
     // draft containing a link the model composed rather than looked up.
     "action.result"(event, channel) {
+      // Poe chose not to reply. Kept for turn.completed, which sends an empty
+      // draft and the reason however the turn ends.
+      const quiet = toolResultFrom(event.result, stayQuiet);
+      if (quiet?.output.quiet) channel.state.quiet = quiet.output.reason;
+
       if (channel.state.links.length >= MAX_TRACKED_LINKS) return;
       const merged = new Set(channel.state.links);
       for (const url of linksFromToolResult(event)) merged.add(url);
@@ -270,22 +279,27 @@ export default defineChannel({
     },
 
     // An empty draft goes to the droplet too. It is Poe choosing to stay
-    // quiet (the prompt asks for nothing when a post holds no question), and
-    // the droplet settles it as `declined`. Sending nothing left the post
-    // `sent_to_agent`, so the droplet took the silence for a lost turn and ran
-    // it again 20 minutes later, which could turn a deliberate silence into a
-    // late reply.
+    // quiet, and the droplet settles it as `declined`. Sending nothing left the
+    // post `sent_to_agent`, so the droplet took the silence for a lost turn and
+    // ran it again 20 minutes later, which could turn a deliberate silence into
+    // a late reply.
+    //
+    // After stay_quiet the draft is empty whatever the model wrote, so "ok,
+    // staying out of this one!" can never be posted, and the reason travels
+    // with it for the admin page.
     async "turn.completed"(event, channel, ctx) {
       const origin = verifiedOrigin(event.turnId, channel, ctx);
       if (!origin) return;
+      const quiet = channel.state.quiet;
 
       await postDraftToDroplet({
         key: `${origin.sessionId}:${origin.turnId}`,
         threadRoot: origin.threadRoot,
         postUri: origin.postUri,
         attempt: origin.attempt,
-        text: channel.state.draft.trim(),
+        text: quiet !== null ? "" : channel.state.draft.trim(),
         links: channel.state.links,
+        ...(quiet !== null ? { quiet: { reason: quiet } } : {}),
       });
     },
 
@@ -296,6 +310,22 @@ export default defineChannel({
     async "turn.failed"(event, channel, ctx) {
       const origin = verifiedOrigin(event.turnId, channel, ctx);
       if (!origin) return;
+
+      // Poe had already decided not to reply before the turn failed. A retry
+      // could only turn that decision into a late reply, so it stands.
+      const quiet = channel.state.quiet;
+      if (quiet !== null) {
+        await postDraftToDroplet({
+          key: `${origin.sessionId}:${origin.turnId}`,
+          threadRoot: origin.threadRoot,
+          postUri: origin.postUri,
+          attempt: origin.attempt,
+          text: "",
+          links: [],
+          quiet: { reason: quiet },
+        });
+        return;
+      }
 
       await postDraftToDroplet({
         key: `${origin.sessionId}:${origin.turnId}`,

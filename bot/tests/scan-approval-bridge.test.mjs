@@ -14,6 +14,10 @@ const blueskyStub = stub(`export const MAX_TRACKED_LINKS = 200;
   export const postDraftToDroplet = async (draft) => globalThis.__scanBridge.drafts.push(draft);
   export const secretMatches = (secret) => secret === 'shared';`);
 const visionStub = stub("export const describeImages = async () => [];");
+// toolResultFrom narrows by the tool definition object, so the stub does too.
+const toolsStub = stub(`export const toolResultFrom = (result, tool) =>
+  result && result.tool === tool && !result.isError ? { output: result.output } : undefined;`);
+const stayQuietStub = stub("const stayQuiet = { name: 'stay_quiet' }; globalThis.__scanBridge.stayQuiet = stayQuiet; export default stayQuiet;");
 execFileSync("node", ["node_modules/typescript/bin/tsc", "--ignoreConfig",
   "agent/channels/bluesky.ts", "--outDir", ".eve/scan-bridge-test", "--rootDir", "agent",
   "--module", "esnext", "--moduleResolution", "bundler", "--target", "es2022",
@@ -21,7 +25,9 @@ execFileSync("node", ["node_modules/typescript/bin/tsc", "--ignoreConfig",
 let source = readFileSync(new URL("../.eve/scan-bridge-test/channels/bluesky.js", import.meta.url), "utf8");
 source = source.replace('from "eve/channels"', `from "${channelStub}"`)
   .replace('from "../lib/bluesky"', `from "${blueskyStub}"`)
-  .replace('from "../lib/vision"', `from "${visionStub}"`);
+  .replace('from "../lib/vision"', `from "${visionStub}"`)
+  .replace('from "eve/tools"', `from "${toolsStub}"`)
+  .replace('from "../tools/stay_quiet"', `from "${stayQuietStub}"`);
 const outputDir = new URL("../.eve/scan-bridge-test/", import.meta.url);
 mkdirSync(outputDir, { recursive: true });
 writeFileSync(new URL("bluesky.mjs", outputDir), source);
@@ -134,4 +140,39 @@ test("routes the resumed draft to the original requester, not auth.current admin
   const count = globalThis.__scanBridge.drafts.length;
   await channel.events["turn.completed"]({ turnId: "turn-other" }, adapter, adminContext);
   assert.equal(globalThis.__scanBridge.drafts.length, count);
+});
+
+test("after stay_quiet the draft is empty whatever the model wrote, and the reason goes with it", async () => {
+  const adapter = { state: structuredClone(channel.state), continuation: { token: postUri } };
+  channel.events["turn.started"]({ turnId: "turn-q" }, adapter, context);
+  assert.equal(adapter.state.quiet, null);
+  const quiet = globalThis.__scanBridge.stayQuiet;
+  channel.events["action.result"]({ turnId: "turn-q", result: { tool: quiet, output: { quiet: false, note: "x" } } }, adapter);
+  assert.equal(adapter.state.quiet, null, "a refused call changes nothing");
+  channel.events["action.result"]({ turnId: "turn-q", result: { tool: quiet, output: { quiet: true, reason: "talking about me, not to me" } } }, adapter);
+  channel.events["message.completed"]({ message: "ok, staying out of this one!" }, adapter);
+  await channel.events["turn.completed"]({ turnId: "turn-q" }, adapter, context);
+  assert.deepEqual(globalThis.__scanBridge.drafts.at(-1), {
+    key: "session-1:turn-q", threadRoot, postUri, attempt: 3,
+    text: "", links: [], quiet: { reason: "talking about me, not to me" },
+  });
+
+  // The next turn starts with no decision carried over.
+  channel.events["turn.started"]({ turnId: "turn-r" }, adapter, context);
+  assert.equal(adapter.state.quiet, null);
+  adapter.state.draft = "here you go!";
+  await channel.events["turn.completed"]({ turnId: "turn-r" }, adapter, context);
+  assert.equal(globalThis.__scanBridge.drafts.at(-1).text, "here you go!");
+  assert.equal("quiet" in globalThis.__scanBridge.drafts.at(-1), false);
+});
+
+test("a turn that fails after stay_quiet is settled as quiet, not retried", async () => {
+  const adapter = { state: structuredClone(channel.state), continuation: { token: postUri } };
+  channel.events["turn.started"]({ turnId: "turn-f" }, adapter, context);
+  channel.events["action.result"]({ turnId: "turn-f", result: { tool: globalThis.__scanBridge.stayQuiet, output: { quiet: true, reason: "an announcement" } } }, adapter);
+  await channel.events["turn.failed"]({ turnId: "turn-f", code: "MODEL_CALL_FAILED" }, adapter, context);
+  const sent = globalThis.__scanBridge.drafts.at(-1);
+  assert.deepEqual(sent.quiet, { reason: "an announcement" });
+  assert.equal(sent.text, "");
+  assert.equal("failed" in sent, false);
 });

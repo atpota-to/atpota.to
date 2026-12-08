@@ -116,7 +116,27 @@ export const GATE_DEFAULTS = {
   // 40 is a PRIOR, not a measurement -- there is no traffic for the new
   // account yet. Sit at stage 1 or 2 long enough to collect some, then read
   // the sensitivity table in `npm run stats` and set it from data.
+  //
+  // Since 2026-12-08 it no longer applies to a mention in passing (our handle
+  // mid-sentence, not set off or spoken to): every one of the sixteen such
+  // posts Poe answered between 2026-09-29 and 2026-12-07 got through on length
+  // alone, and three of them were asking it anything. Those are judged by
+  // lacksPassingSubstance instead. It still applies when our handle is in the
+  // run of handles a reply opens with, after other people's.
   substanceMinChars: 40,
+
+  // A mention in passing from the people who run Poe (ADMIN_DIDS), or from one
+  // of these accounts, is never answered while this is false. Ten of the
+  // sixteen passing mentions Poe answered in the ten weeks to 2026-12-07 were
+  // theirs, and every one was an announcement or a remark to somebody else.
+  // They can still ask by opening with the handle, setting it off ("thanks,
+  // @poe.atpota.to!") or using the name ("poe, can you…"). Set it true to hand
+  // those posts to the agent and let Poe decide instead.
+  answerOperatorsInPassing: false,
+  // Accounts the people who run Poe post from, besides ADMIN_DIDS. Only used by
+  // the rule above; this grants nothing else. did:plc:qntsxa2i4sb24noi45fx4np2
+  // is @atpota.to.
+  ownAccounts: ['did:plc:qntsxa2i4sb24noi45fx4np2'],
 
   // Whether a mention that opens with our handle ("@poe.atpota.to hi", "hey
   // @poe.atpota.to") is judged like a reply to us, answered unless it is only
