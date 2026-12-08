@@ -19,6 +19,15 @@ export function previewsBluesky(channelKind: string | undefined): boolean {
   if (!channelKind) return false;
   if (isChannelKind(channelKind, "bluesky") || isChannelKind(channelKind, "operator-dm") ||
       isChannelKind(channelKind, "website") || isChannelKind(channelKind, "weather")) return false;
+  return runsLocally();
+}
+
+/**
+ * A local `eve dev` or `eve eval` run with the preview on. Never true on a
+ * deployment. For a tool, which is not told the channel kind: stay_quiet
+ * accepts a call here so a preview or an eval can exercise it.
+ */
+export function runsLocally(): boolean {
   if (process.env.POE_PREVIEW?.trim().toLowerCase() === "off") return false;
   return process.env.EVE_DEV === "1" || process.env.EVE_EVALUATION === "1";
 }

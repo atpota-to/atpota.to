@@ -6,7 +6,7 @@
 import { config, gates, isAdmin } from './config.js';
 import { logger } from './logger.js';
 import * as db from './db.js';
-import { evaluateInbound, lessonIn } from './gates/inbound.js';
+import { evaluateInbound, howAddressed, lessonIn } from './gates/inbound.js';
 import { sendMention } from './agent.js';
 import { parseContext, readPostContext } from './thread.js';
 import { forgetMemory, publishLesson } from './memory.js';
@@ -68,6 +68,9 @@ export async function processMatch(match, stats, { napReplay = false } = {}) {
     return 'duplicate';
   }
 
+  // How the post speaks to Poe, worked out from the signed record before the
+  // row is written, so every row carries it whatever happens next.
+  match.address = howAddressed(match, config.botHandle);
   const queueId = db.enqueue(match);
   if (queueId == null) {
     stats.duplicates++;
@@ -76,7 +79,7 @@ export async function processMatch(match, stats, { napReplay = false } = {}) {
   stats.matched++;
 
   logger.info('matched', {
-    queueId, uri: match.uri, reason: match.reason, source: match.source,
+    queueId, uri: match.uri, reason: match.reason, address: match.address, source: match.source,
     author: match.authorHandle ?? match.authorDid,
     text: match.text.slice(0, 200),
   });
@@ -143,6 +146,8 @@ export async function processQueuedMatch(queueId, match, stats, { napReplay = fa
   }
 
   const verdict = evaluateInbound(match, { ...inboundDeps(), napReplay });
+  // A row queued before the address column existed (a nap replay) gets it now.
+  db.setAddress(queueId, verdict.address);
 
   if (!verdict.ok) {
     // Coming back after an opt-out: off the denylist, and one fixed reply.

@@ -99,6 +99,22 @@ channel uses and send it through the local chat, so they never call the
 droplet. They cannot see the droplet's post-processing or anything gated on the
 bluesky channel itself, such as person memory.
 
+`evals/bluesky/judgment.eval.ts` checks whether Poe replies at all. Each post in
+`judgment-cases.ts` is labelled `reply` (staying quiet would be too reluctant),
+`quiet` (replying would be the mistake) or `either` (recorded, not graded). Each
+case also notes whether the droplet's gates let it through today. The model is
+not deterministic, so run each case more than once to get a rate:
+
+```bash
+JUDGMENT_RUNS=3 npx eve eval --tag judgment
+npx eve eval --tag should-reply      # only the reluctance side
+npx eve eval --tag should-quiet      # only the judgment side
+```
+
+A turn counts as quiet when Poe calls `stay_quiet` or writes nothing. Models
+often write a line such as "(staying quiet)" after the call. The channel drops
+that text, so the evals don't count it.
+
 In CI the evals run only by hand, from the Actions tab ("Evals", `.github/workflows/evals.yml`),
 with `--strict` so a low judge score fails the run. They need the `AI_GATEWAY_API_KEY`
 repository secret. The unit tests and typecheck run on every pull request (`test.yml`).

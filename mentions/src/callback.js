@@ -105,7 +105,21 @@ export function validateCallback(body) {
     }
     allowedLinks = new Set(links.map((l) => l.trim()).filter(Boolean));
   }
-  return { ok: true, value: { key: key.trim(), threadRoot, postUri, attempt, text, allowedLinks, failed } };
+  // `quiet` says Poe decided not to reply (its stay_quiet tool), and why. The
+  // reason is for the people who run it: kept with the decline and shown on the
+  // admin page, never posted. Model-written, so clipped and treated as text.
+  // Choosing quiet can only take a reply away, so it wins over any text sent
+  // alongside it.
+  let quiet = null;
+  if (body.quiet != null) {
+    if (typeof body.quiet !== 'object' || Array.isArray(body.quiet)) {
+      return { ok: false, detail: 'quiet, if present, must be an object' };
+    }
+    const reason = typeof body.quiet.reason === 'string'
+      ? body.quiet.reason.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+    quiet = { reason };
+  }
+  return { ok: true, value: { key: key.trim(), threadRoot, postUri, attempt, text, allowedLinks, failed, quiet } };
 }
 
 function validateBudgetSession(body) {
@@ -590,7 +604,7 @@ export function startCallbackServer({ stats }) {
       return send(res, 400, { error: 'BadRequest', detail: v.detail });
     }
 
-    const { key, threadRoot, postUri, attempt, text, allowedLinks, failed } = v.value;
+    const { key, threadRoot, postUri, attempt, text, allowedLinks, failed, quiet } = v.value;
 
     // Already handled? Answer 200 so the agent stops retrying, and do nothing.
     const existing = db.findByDraftKey(key);
@@ -640,18 +654,22 @@ export function startCallbackServer({ stats }) {
       return send(res, 200, { ok: true, duplicate: true });
     }
 
-    // An empty draft is Poe choosing to stay quiet: the prompt asks for nothing
-    // when a post holds no question. Settle it as `declined`, like a non_answer,
-    // so a correct silence is counted apart from bad drafts and is never
-    // mistaken for a lost turn and re-run.
-    if (!text.trim()) {
+    // An empty draft, or a stay_quiet, is Poe choosing not to reply. Settle it
+    // as `declined`, like a non_answer, so a correct silence is counted apart
+    // from bad drafts and is never mistaken for a lost turn and re-run. Its
+    // reason, when Poe gave one, goes in gate_detail, which is what the admin
+    // page shows next to "good call" and "should have answered".
+    if (quiet || !text.trim()) {
       stats.silences++;
       db.setStatus(row.id, 'declined', {
-        draft_text: '', gate: 'silence', gate_detail: 'the agent chose not to reply',
+        draft_text: '', gate: 'silence',
+        gate_detail: quiet?.reason ? `poe chose not to reply: ${quiet.reason}` : 'the agent chose not to reply',
         drafted_at: db.nowIso(), settled_at: db.nowIso(),
       });
       logger.info('agent chose not to reply', {
         queueId: row.id, key, postUri, author: row.author_handle ?? row.author_did,
+        address: row.address ?? null, reason: quiet?.reason || null,
+        ...(quiet && text.trim() ? { droppedText: text.trim().slice(0, 120) } : {}),
       });
       return send(res, 200, { ok: true, declined: true });
     }

@@ -385,8 +385,44 @@ Inbound, in order. Every one exists because a bot without it has embarrassed
 somebody:
 
 `self` → `opt_out` → `opt_in` → `denylist` → `bot_loop_backoff` → `staleness` → `language`
-→ `substance` → `mention_crowd` → `thread_depth` → `bot_loop` → `per_account_rate`
-→ `global_rate`
+→ `substance` (or `operator_in_passing`) → `mention_crowd` → `thread_depth` → `bot_loop`
+→ `per_account_rate` → `global_rate`
+
+### How a post speaks to Poe
+
+`substance` and `mention_crowd` both depend on *how* a post names Poe, which
+`howAddressed` in `src/gates/inbound.js` works out from the signed record (the
+reply ref and where the mention facet sits). It is stored on the queue row
+(`address`) and sent to the agent.
+
+| `address` | What it looks like | Substance test |
+| --- | --- | --- |
+| `reply` | a reply to one of Poe's posts | answered unless only a pleasantry |
+| `opening` | `@poe.atpota.to how…`, `hey @poe.atpota.to` | same |
+| `vocative` | `happy halloween, @poe.atpota.to! …`, `is this right? @poe.atpota.to` | same |
+| `named` | handle in passing, then `Poe can you…` / `poe, what…` | same |
+| `address_block` | `@a @b @poe.atpota.to …`, the handles a busy-thread reply opens with | question, identifier, request word, or `substanceMinChars` |
+| `passing` | `not sure @poe.atpota.to is up to it`, `issue 2 of @poe.atpota.to's newsletter` | see below |
+
+A **passing** mention is talked *about*, not *to*. From the people who run Poe
+(`ADMIN_DIDS`) or an account in `gates.json` `ownAccounts` (default: @atpota.to)
+it is never answered (`operator_in_passing`), unless `answerOperatorsInPassing`
+is set. From anyone else it needs a question mark or a request word **in the
+sentence that names Poe** (request words matched whole, so "however" is not
+"how"), or an identifier anywhere other than somebody's handle. Length never
+carries it.
+
+Why: between 2026-09-29 and 2026-12-07 Poe answered 16 passing mentions, and all
+16 got through on length alone. Ten were announcements from dame or @atpota.to,
+three were people talking about Poe to somebody else, and three asked Poe
+something. Two of those three were really `vocative`. On 2026-12-07 one of the
+ten had Poe pitching itself into a reply dame wrote to somebody else.
+
+Passing these gates means Poe *may* reply, not that it will. The agent is told
+the `address` and decides whether a reply is wanted; when it isn't, it calls
+`stay_quiet` with a reason. The row settles as `declined` with gate `silence`,
+and the reason shows on the admin page, where it can be labelled "good call"
+or "should have answered".
 
 `mention_crowd` needs care, because the obvious version of it is wrong. A post
 that tags a pile of accounts is usually a roundup rather than a question — but

@@ -28,6 +28,16 @@ export function postUri(did, rkey) {
  * mid-sentence is talking ABOUT us.
  */
 export function mentionOffset(record, did) {
+  return mentionSpan(record, did)?.start ?? null;
+}
+
+/**
+ * The UTF-8 byte span { start, end } of the first mention facet for `did`, or
+ * null. The end is what lets "happy halloween, @poe.atpota.to!" be told from
+ * "@poe.atpota.to's newsletter": what follows the handle matters as much as
+ * what comes before it. `end` is null when the facet does not carry one.
+ */
+export function mentionSpan(record, did) {
   const facets = Array.isArray(record?.facets) ? record.facets : [];
   let best = null;
   for (const facet of facets) {
@@ -36,7 +46,10 @@ export function mentionOffset(record, did) {
     if (!hit) continue;
     const start = facet?.index?.byteStart;
     if (typeof start !== 'number') continue;
-    if (best == null || start < best) best = start;
+    const end = facet?.index?.byteEnd;
+    if (best == null || start < best.start) {
+      best = { start, end: typeof end === 'number' && end > start ? end : null };
+    }
   }
   return best;
 }
@@ -120,6 +133,7 @@ export function matchPost(ev, botDid, source = 'jetstream') {
   if (!isReply && !isMention) return null;
 
   const uri = postUri(authorDid, rkey);
+  const span = mentionSpan(record, botDid);
 
   // The reply we will send hangs off this post, so this post is our parent.
   const parent = { uri, cid };
@@ -152,7 +166,8 @@ export function matchPost(ev, botDid, source = 'jetstream') {
     quotedUri: quotedUri(record),
     // An image or a quote with a bare tag is "what's this?", not an empty post.
     hasEmbed: !!record.embed,
-    botMentionOffset: mentionOffset(record, botDid),
+    botMentionOffset: span?.start ?? null,
+    botMentionEnd: span?.end ?? null,
     source,
   };
 }

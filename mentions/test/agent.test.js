@@ -113,3 +113,13 @@ test('direction from the people who run it travels with the turn', async () => {
     for (const k of ['operator', 'lessonSaved', 'lessons']) assert.equal(k in agent.bodies[1], false, `no ${k} unless there is one`);
   } finally { agent.close(); }
 });
+
+test('how the post spoke to Poe travels with the turn, when the row knows it', async () => {
+  const agent = await fakeAgent(() => 202);
+  try {
+    await sendMention({ ...row, reason: 'mention', address: 'passing' }, { agentUrl: agent.url });
+    await sendMention(row, { agentUrl: agent.url });
+    assert.equal(agent.bodies[0].address, 'passing');
+    assert.equal('address' in agent.bodies[1], false, 'a row from before the column existed sends none');
+  } finally { agent.close(); }
+});

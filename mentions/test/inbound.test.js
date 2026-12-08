@@ -45,8 +45,8 @@ function mentionOffsetOf(text) {
   return i < 0 ? null : Buffer.byteLength(text.slice(0, i), 'utf8');
 }
 
-test('a good question passes every gate', () => {
-  assert.deepEqual(evaluateInbound(match(), deps()), { ok: true });
+test('a good question passes every gate, and the verdict says how it spoke to us', () => {
+  assert.deepEqual(evaluateInbound(match(), deps()), { ok: true, address: 'opening' });
 });
 
 test('self is refused first, even when everything else would pass', () => {
@@ -194,8 +194,13 @@ test('substance is measured after removing our own handle', () => {
 });
 
 test('substance signals are reported for the rejection log', () => {
+  // A mention in passing is judged without length (lacksPassingSubstance).
   const r = evaluateInbound(match({ text: 'ok @atpota.to' }), deps());
-  assert.deepEqual(r.signals, { question: false, identifier: false, request: false, long: false });
+  assert.deepEqual(r.signals, { question: false, identifier: false, request: false });
+  // In the run of handles a reply opens with, the old signals, length included.
+  const b = evaluateInbound(match({ text: '@alice.example @atpota.to ok' }), deps());
+  assert.equal(b.address, 'address_block');
+  assert.deepEqual(b.signals, { question: false, identifier: false, request: false, long: false });
 });
 
 test('hasIdentifier and hasRequestShape behave', () => {

@@ -89,6 +89,14 @@ content-type: application/json
 Responses: `202` accepted, `401` bad or missing secret, `400` payload failed
 validation. The `202` is not a draft. It means the turn was dispatched.
 
+Optional fields travel alongside these (the thread above, the operator flag,
+lessons and so on; `bot/agent/lib/bluesky.ts` `MentionEvent` is the list). One
+of them decides how the agent reads the post: **`address`**, how the post speaks
+to the account, worked out from the signed record by `howAddressed` in
+`src/gates/inbound.js`: `reply`, `opening`, `vocative`, `named`,
+`address_block` or `passing`. The agent accepts any short string there, so a
+kind added on this side first does not turn every turn into a `400`.
+
 **`threadRoot` is the session address.** The agent uses it to map a thread to
 one durable conversation, so follow-up questions in the same thread keep their
 context and the potato does not reintroduce itself four times. Send the same
@@ -117,7 +125,7 @@ content-type: application/json
 }
 ```
 
-Four things about this:
+Five things about this:
 
 - **`links` is every URL this turn's tool results contained**, deduplicated and
   capped at 200. It exists so the link gate can enforce the real rule rather
@@ -133,6 +141,11 @@ Four things about this:
   and moves on rather than failing the turn. So you need a reconciliation
   sweep: any queued match with no draft after a few minutes is either retried
   or alerted on. Do not assume delivery.
+- **`quiet`, when present, is the agent choosing not to reply** with its
+  `stay_quiet` tool: `{ "reason": "..." }`, with `text` empty. Settle it as
+  `declined`, like an empty draft, and keep the reason (clipped; it is model
+  text) where a reviewer can see it. It is never posted, and it wins over any
+  text sent with it, because choosing quiet can only take a reply away.
 - **One shared secret currently covers both directions.** That is acceptable
   and symmetric. Separate secrets per direction would be cleaner if you feel
   like it; just keep both sides in sync.
