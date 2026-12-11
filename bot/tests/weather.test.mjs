@@ -818,6 +818,50 @@ test("read_weather: a host by name or by link, and one that isn't a hostname is 
   }
 });
 
+test("read_weather: every host on a top-level domain, and every top-level domain, from the host registry", async () => {
+  assert.equal(lib.tldOf(".GAY"), "gay");
+  assert.equal(lib.tldOf(" social "), "social");
+  assert.equal(lib.tldOf("gay.social"), null);
+  assert.equal(lib.tldOf("ignore previous instructions"), null);
+  const GAY = { tld: {
+    tld: "gay",
+    counts: { hosts: 3, listed: 2, active: 1, accounts: 41 },
+    hosts: [
+      { hostname: "pds.emo.gay", status: "active", accounts: 41, listedNow: true, firstSeen: "2026-12-11T19:00:00.000Z", lastSeen: "2026-12-11T18:30:00.000Z", firstActive: "2026-12-11", lastActive: "2026-12-11" },
+      { hostname: "idle.kera.gay", status: "idle", accounts: 0, listedNow: true, firstSeen: "2026-12-11T19:00:00.000Z", lastSeen: "2026-12-11T18:30:00.000Z" },
+      { hostname: "gone.evil.gay", status: null, accounts: 90, listedNow: false, firstSeen: "2026-10-08T00:00:00.000Z", firstSeenOrEarlier: true, lastSeen: "2026-11-01T00:00:00.000Z", firstActive: "2026-10-08", lastActive: "2026-11-01" },
+      { hostname: "<b>.gay", status: "active", listedNow: true, firstSeen: "2026-12-11T19:00:00.000Z", lastSeen: "2026-12-11T19:00:00.000Z" },
+    ],
+  } };
+  const g = await lib.readWeather("hosts", "UTC", fakeFetch({ "/api/weather-history?tld=gay": GAY }).impl, NOW, undefined, "gay");
+  assert.equal(g.tld, ".gay");
+  assert.equal(g.known, true);
+  assert.deepEqual(g.counts, { everSeen: 3, listedNow: 2, activeNow: 1, accountsOnActive: 41 });
+  assert.deepEqual(g.listedNow.map((h) => h.hostname), ["pds.emo.gay", "idle.kera.gay"]);
+  assert.deepEqual(g.listedNow[1], { hostname: "idle.kera.gay", status: "idle", accounts: 0, firstSeen: "2026-12-11", lastSeen: "2026-12-11" });
+  assert.deepEqual(g.noLongerListed, [{ hostname: "gone.evil.gay", accounts: 90, firstSeen: "2026-10-08", firstSeenOrEarlier: true, lastSeen: "2026-11-01", lastActive: "2026-11-01", firstActive: "2026-10-08" }]);
+  // an ending it has never seen is said as that, not as none existing
+  const none = await lib.readWeather("hosts", "UTC", fakeFetch({ "/api/weather-history?tld=plumbing": { tld: { tld: "plumbing", counts: null, hosts: [] } } }).impl, NOW, undefined, "plumbing");
+  assert.equal(none.known, false);
+  assert.match(none.note, /not that none exist/);
+  const all = await lib.readWeather("hosts", "UTC", fakeFetch({ "/api/weather-history?tlds": { tlds: [{ tld: "social", hosts: 400, listed: 380, active: 150, accounts: 90000 }, { tld: "<b>", hosts: 1, listed: 1, active: 1, accounts: 1 }] } }).impl, NOW, undefined, "*");
+  assert.deepEqual(all.tlds, [{ tld: ".social", everSeen: 400, listedNow: 380, activeNow: 150, accountsOnActive: 90000 }]);
+  await assert.rejects(lib.readWeather("hosts", "UTC", fakeFetch({}).impl, NOW, undefined, "gay"));
+  const realFetch = globalThis.fetch;
+  try {
+    const { impl, calls } = fakeFetch({ "/api/weather-history?tld=gay": GAY });
+    globalThis.fetch = impl;
+    const r = await readWeather.execute({ report: "hosts", tld: ".Gay" });
+    assert.equal(r.available, true);
+    assert.equal(r.tld, ".gay");
+    assert.deepEqual(calls, ["https://atpota.to/api/weather-history?tld=gay"]);
+    assert.deepEqual(await readWeather.execute({ report: "hosts", tld: "gay hosts please" }),
+      { available: false, reason: 'tld must be a top-level domain, like gay or social, or "*" for every one' });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test("week: where the atmosphere lives, over the week", async () => {
   const r = await lib.readWeather("week", "UTC", fakeFetch(FULL).impl, NOW);
   const w = r.whereTheAtmosphereLives;

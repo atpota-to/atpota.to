@@ -184,6 +184,38 @@ the independent hosts by size (`sizes`: how many hold 0, 1, up to 10, 100, 1,000
 accounts, and more) and their top-level domains (`tlds`), for the website's "where the
 atmosphere lives" tiles.
 
+### Every host ever seen, kept
+
+`atmosphere_host_day` keeps only the hosts a relay calls active, so a host that goes
+idle, offline or throttled drops out of it, and `/v1/now` names only the biggest. The
+host registry keeps every host the station has ever seen listed, in any state
+([`sql/atmosphere_host_registry.sql`](sql/atmosphere_host_registry.sql); `src/registry.js`):
+
+- `atmosphere_host_registry`: one row per hostname, with its top-level domain, whether
+  it's Bluesky's, when it was first and last seen listed, its last status and accounts
+  (and which relay said so, and when), the first and last days it was active, and every
+  relay that has listed it. The migration seeds it from `atmosphere_host_day`; those rows
+  say `seeded` and their first and last seen are days, not census times.
+- `atmosphere_host_seen(seen_at, relay, main, hosts)`: the station's upsert, service role
+  only. Times and days only widen; a status changes only for a newer census, and a
+  relay other than the main one never overwrites the main one's.
+- `atmosphere_host_list` (each host, with `knot` from `atmosphere_host_kind`) and
+  `atmosphere_host_tlds` (per top-level domain, knots and Bluesky's left out: hosts ever
+  seen, listed in the last day, active, and their accounts) for the website.
+
+After each census the station sends the hosts that are new, changed status, or weren't
+sent in the last hour, 1,000 to a request, so most censuses send a few rows and the
+hourly one sends them all. A request that fails is logged and its hosts are sent again
+next census; it never holds up the census itself.
+
+`EXTRA_RELAYS` (comma-separated https relays, off by default) has the station read other
+relays' `listHosts` every 6 hours too, so a host one relay doesn't list still gets kept.
+Their hosts go into the registry only; the counts above stay the main relay's.
+
+`/api/weather-history?tld=gay` lists every non-Bluesky, non-knot host on an ending (up
+to 1,000, the ones listed now first) and `?tlds` lists every ending with its counts. Poe
+reads them through `read_weather` with `tld`.
+
 ### Today's identity weather, live
 
 After each census the station also reads the PLC directory's log of identity changes
@@ -715,6 +747,7 @@ station answers (a laptop) it just reads. To stop it, Ctrl-C; never `kill -STOP`
 | `JETSTREAM_URLS` | comma-separated; defaults to the two above |
 | `MAX_REPLAY_SECONDS` | how far back a cursor may reach (1800) |
 | `RELAY_URL` | whose list of PDS hosts to count (`https://relay1.us-east.bsky.network`) |
+| `EXTRA_RELAYS` | other relays whose host lists the registry keeps too, comma-separated https URLs (none) |
 | `STATE_FILE`, `LOG_LEVEL` | `state.json`, `info` |
 | `HOST_DIRECTORY_FILE` | where accounts live, by a hash of their DID (`host-directory.json` beside the state file) |
 | `FORECAST_LEDGER` | `on` (the default, with Supabase) or `off`: the forecast's ledger |
@@ -795,6 +828,7 @@ src/supabase.js    PostgREST upserts and paged reads
 src/replay.js      recount and rewrite minutes from Jetstream's history (repairs, gaps)
 src/archive.js     backfill minutes from Jetstream v2's archive (older history)
 src/hosts.js       the PDS hosts, from the relay's list every 10 minutes, and their rows
+src/registry.js    every host ever seen, into atmosphere_host_registry, and other relays' lists
 src/plc.js         reading the PLC directory's log of identity changes
 src/plc-watch.js   today's identity changes from that log, live, into atmosphere_plc_day (and who arrived where, and who left which host for which)
 src/knots.js       which hosts are Tangled's knots (git servers, not counted), into atmosphere_host_kind

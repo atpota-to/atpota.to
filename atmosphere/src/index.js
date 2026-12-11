@@ -10,6 +10,7 @@ import { createHostWatch, createHostWriter, HostCensus } from './hosts.js';
 import { createJetstream, REWIND_US } from './jetstream.js';
 import { createKnotCheck } from './knots.js';
 import { createPlcWatch } from './plc-watch.js';
+import { createExtraRelayWatch, createRegistry } from './registry.js';
 import { createRepair, REPAIR_EVERY_MS, replayChild } from './repair.js';
 import { createLogger } from './logger.js';
 import { createServer, health } from './server.js';
@@ -60,6 +61,9 @@ if (config.supabase) {
 // and who was active on each host (host-activity.js). Tangled's knots aren't hosts (knots.js): the
 // census leaves them out, and asks the hosts that are due what they are once it's written
 const hostWriter = rest ? createHostWriter({ upsert: rest.upsert, log }) : null;
+// and every host any relay lists, whatever its state, kept with when it was first and last seen (registry.js)
+const registry = rest ? createRegistry({ rpc: rest.rpc, log }) : null;
+const extraRelays = registry ? createExtraRelayWatch({ relays: config.extraRelays, registry, log }) : null;
 const knots = createKnotCheck({ upsert: rest?.upsert ?? null, getAll: rest?.getAll ?? null, log });
 void knots.check([]); // read what it knew, before the first census
 let plcWatch = null;
@@ -70,6 +74,7 @@ const hostWatch = createHostWatch({
   onCensus: async (census) => {
     if (hostWriter) {
       await hostWriter.write(census);
+      await registry.write(config.relayUrl, census.hosts, census.at, { main: true });
       plcWatch ??= createPlcWatch({ census, upsert: rest.upsert, log, onEntry: hostActivity.onPlcEntry, livedOn: hostActivity.hostOf });
       await plcWatch.poll();
       await hostActivity.onCensus(census.hosts);
@@ -97,6 +102,7 @@ server.listen(config.port, config.host, () => log.info('listening', { host: conf
 
 jetstream.start();
 hostWatch.start();
+extraRelays?.start();
 
 const timers = [
   setInterval(() => writer?.tick().catch((err) => log.error('writer tick failed', { err })), 1000),
@@ -134,6 +140,7 @@ function shutdown(signal) {
   timers.forEach(clearInterval);
   jetstream.stop();
   hostWatch.stop();
+  extraRelays?.stop();
   server.close();
   // Nothing to flush: unwritten minutes are replayed from Jetstream on the next start.
   setTimeout(() => process.exit(0), 200).unref();

@@ -2,6 +2,8 @@
 // (the weather station's minute rows in Supabase; see server/weather-history.ts).
 //   GET / HEAD ?range=hour|day|week|month|year  -> { range, points, total, apps?, compare?, appsOverTime?, accounts?, hosts? }
 //   GET / HEAD ?host=<hostname>                 -> { host: { hostname, bluesky, days: [{ day, accounts, estimated }], moves: [{ day, arrived, left }], movesSince?, similar? } }
+//   GET / HEAD ?tld=<tld>                       -> { tld: { tld, counts, hosts: [{ hostname, status, accounts, listedNow, firstSeen, lastSeen, ... }], truncated? } }
+//   GET / HEAD ?tlds                            -> { tlds: [{ tld, hosts, listed, active, accounts }] }
 //   anything else -> 405
 // Local imports end in ".js": Vercel runs the compiled files as native ESM.
 
