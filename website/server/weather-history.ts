@@ -15,6 +15,11 @@
  *                                              active, and who moved in and away, by the
  *                                              other host (weather-hosts.ts readHost)
  *   ->  { host: { hostname, bluesky, days, moves, movesSince?, similar? } }
+ *   GET /api/weather-history?tld=<tld>        every independent host ever listed on one
+ *                                              top-level domain, from the host registry
+ *   ->  { tld: { tld, counts, hosts, truncated? } }      (weather-hosts.ts readTld)
+ *   GET /api/weather-history?tlds              every top-level domain they've used
+ *   ->  { tlds: [{ tld, hosts, listed, active, accounts }] }   (readTlds)
  *
  * Points are raw counts with the seconds they cover, never rates: a rate is
  * count / seconds, worked out in the page, so summing points (into months, or into the
@@ -57,7 +62,7 @@
 
 import { readAccounts } from './weather-accounts.js';
 import { LIVE_SINCE } from './weather-almanac.js';
-import { askedHost, readHost, readHosts } from './weather-hosts.js';
+import { askedHost, askedTld, readHost, readHosts, readTld, readTlds } from './weather-hosts.js';
 import { collectionsOf, counts, DOMAIN_RE, isCount, isRecord, iso, json, methodNotAllowed, num, supabase, type Env, type Fetch, type Supabase } from './supabase-public.js';
 
 export { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from './supabase-public.js';
@@ -269,9 +274,27 @@ export function createHistoryHandlers(deps: HistoryDeps = {}) {
     }
   }
 
+  /** ?tld= and ?tlds: every independent host on one top-level domain, or every top-level domain, from the host registry. */
+  async function registry(request: Request, what: 'tld' | 'tlds', asked: string): Promise<Response> {
+    const tld = what === 'tld' ? askedTld(asked) : null;
+    if (what === 'tld' && !tld) return json(request, 400, { error: 'tld must be a top-level domain, like gay or social' }, 'no-store');
+    try {
+      const db = supabase(env(), fetchImpl);
+      const body = tld ? { tld: await readTld(db, tld, now()) } : { tlds: await readTlds(db) };
+      return json(request, 200, body, RANGES.hour.cache);
+    } catch (error) {
+      log({ event: 'history_registry_error', what, error: (error as Error)?.message ?? 'Error' });
+      return json(request, 503, { error: 'unavailable' }, 'no-store');
+    }
+  }
+
   async function GET(request: Request): Promise<Response> {
-    const asked = new URL(request.url).searchParams.get('host');
+    const params = new URL(request.url).searchParams;
+    const asked = params.get('host');
     if (asked !== null) return hostDays(request, asked);
+    const tld = params.get('tld');
+    if (tld !== null) return registry(request, 'tld', tld);
+    if (params.has('tlds')) return registry(request, 'tlds', '');
     const range = new URL(request.url).searchParams.get('range') ?? 'day';
     if (!isRange(range)) return json(request, 400, { error: 'range must be hour, day, week, month or year' }, 'no-store');
     const db = supabase(env(), fetchImpl);

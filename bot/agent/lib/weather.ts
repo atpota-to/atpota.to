@@ -23,6 +23,8 @@
  * directory's day by day (sign-ups, accounts moving house and which host each mover left
  * for which, air quality; `hosts` on /api/weather-history). And one host on its own
  * (/api/weather-history?host=): its accounts, and who moved in and away, by the other host.
+ * And every host on one top-level domain, or every top-level domain, from the station's host
+ * registry (/api/weather-history?tld= and ?tlds): hosts in any state, first and last seen.
  *
  * No credentials, and nothing here can write. The website checks every field first;
  * this checks again (app names are someone else's text) and does the arithmetic, so the
@@ -1036,6 +1038,93 @@ export function hostNameOf(raw: string | undefined): string | null {
   return hostnameOf(h);
 }
 
+/** A top-level domain as asked for (".gay", "GAY", "gay"), without its dot, or null (website weather-hosts.ts askedTld). */
+export function tldOf(raw: string | undefined): string | null {
+  const t = raw?.trim().toLowerCase().replace(/^\./, "") ?? "";
+  return /^[a-z0-9-]{2,63}$/.test(t) ? t : null;
+}
+
+/** How many of a top-level domain's hosts a report names; the rest are counted. */
+const TLD_HOSTS_SHOWN = 200;
+const HOST_STATES = new Set(["active", "idle", "offline", "throttled", "banned", "other"]);
+
+/**
+ * Every independent host the station has seen listed on one top-level domain
+ * (/api/weather-history?tld=), from its host registry: each with the relay's state for it, its
+ * accounts, and when it was first and last seen. Hosts listed now first. null if the answer
+ * doesn't check out.
+ */
+export function tldReport(body: unknown) {
+  const t = isRecord(body) && isRecord(body.tld) ? body.tld : null;
+  const tld = t && typeof t.tld === "string" && /^[a-z0-9-]{2,63}$/.test(t.tld) ? t.tld : null;
+  if (!t || !tld || !Array.isArray(t.hosts)) return null;
+  const hosts = list(t.hosts).flatMap((h) => {
+    const hostname = isRecord(h) ? hostnameOf(h.hostname) : null;
+    const firstSeen = isRecord(h) ? iso(h.firstSeen) : null;
+    const lastSeen = isRecord(h) ? iso(h.lastSeen) : null;
+    if (!isRecord(h) || !hostname || !firstSeen || !lastSeen) return [];
+    const status = typeof h.status === "string" && HOST_STATES.has(h.status) ? h.status : null;
+    const accounts = count(h.accounts);
+    const day = (x: unknown) => (typeof x === "string" && DAY_RE.test(x) ? x : null);
+    const firstActive = day(h.firstActive);
+    const lastActive = day(h.lastActive);
+    return [{
+      hostname,
+      listedNow: h.listedNow === true,
+      ...(status ? { status } : {}),
+      ...(accounts !== null ? { accounts } : {}),
+      firstSeen: firstSeen.slice(0, 10),
+      ...(h.firstSeenOrEarlier === true ? { firstSeenOrEarlier: true } : {}),
+      lastSeen: lastSeen.slice(0, 10),
+      ...(lastActive ? { lastActive } : {}),
+      ...(firstActive ? { firstActive } : {}),
+    }];
+  });
+  const c = counts(t.counts, ["hosts", "listed", "active", "accounts"] as const);
+  const listed = hosts.filter((h) => h.listedNow);
+  const gone = hosts.filter((h) => !h.listedNow);
+  const shown = (xs: typeof hosts) => xs.slice(0, TLD_HOSTS_SHOWN).map(({ listedNow: _l, ...h }) => h);
+  return {
+    report: "hosts",
+    tld: `.${tld}`,
+    page: `${WEATHER_PAGE}/hosts`,
+    known: hosts.length > 0,
+    // independent hosts only: bluesky's own and tangled's knots aren't in it
+    ...(c ? { counts: { everSeen: c.hosts, listedNow: c.listed, activeNow: c.active, accountsOnActive: c.accounts } } : {}),
+    // listed by a relay in the last day, the most accounts first. status is the relay's state for it (active, idle,
+    // offline, throttled, banned); accounts are every account it holds, active or not
+    listedNow: shown(listed),
+    ...(listed.length > TLD_HOSTS_SHOWN ? { listedNowNotShown: listed.length - TLD_HOSTS_SHOWN } : {}),
+    // seen before, but no relay has listed them in the last day: gone, renamed, or dropped by the relay. lastSeen says when
+    ...(gone.length ? { noLongerListed: shown(gone) } : {}),
+    ...(gone.length > TLD_HOSTS_SHOWN ? { noLongerListedNotShown: gone.length - TLD_HOSTS_SHOWN } : {}),
+    ...(t.truncated === true ? { cut: "there are more hosts on it than the station answers at once: the biggest are here, counts has them all" } : {}),
+    note: hosts.length
+      ? "the station's host registry: every host a relay it reads has listed, whatever its state, since the registry began. " +
+        "firstSeenOrEarlier means it was there by that day, maybe long before (the station kept only active hosts before " +
+        "the registry). a host a relay never listed isn't here, so this isn't every server that exists"
+      : "the station has never seen a host on this top-level domain listed by a relay it reads. say that, not that none exist",
+  };
+}
+
+/** Every top-level domain independent hosts have used (/api/weather-history?tlds), most listed now first. null if it doesn't check out. */
+export function tldsReport(body: unknown) {
+  if (!isRecord(body) || !Array.isArray(body.tlds)) return null;
+  const tlds = list(body.tlds).flatMap((t) => {
+    const c = counts(t, ["hosts", "listed", "active", "accounts"] as const);
+    return isRecord(t) && typeof t.tld === "string" && /^[a-z0-9-]{2,63}$/.test(t.tld) && c
+      ? [{ tld: `.${t.tld}`, everSeen: c.hosts, listedNow: c.listed, activeNow: c.active, accountsOnActive: c.accounts }]
+      : [];
+  });
+  return {
+    report: "hosts",
+    page: `${WEATHER_PAGE}/hosts`,
+    topLevelDomains: tlds.length,
+    // independent hosts only, from the station's host registry. ask again with `tld` for one ending's hosts by name
+    tlds,
+  };
+}
+
 interface HostMoves { date: string; arrived: Array<{ from: string; accounts: number }>; left: Array<{ to: string; accounts: number }> }
 
 /** One host's moves over the days from `since` on: how many moved in and away, and the other hosts, the most first. */
@@ -1499,10 +1588,18 @@ export function hostsReport(parts: Parts, range: "week" | "month" = "week") {
 
 /**
  * One report, read fresh. Throws only when its main part can't be read. With `host` (a
- * hostname, checked: hostNameOf), it's that host's own story, whatever the report.
+ * hostname, checked: hostNameOf), it's that host's own story, whatever the report; with
+ * `tld` (checked: tldOf, or "*" for every one), the hosts on that top-level domain.
  */
-export async function readWeather(report: Report, tz: string, fetchImpl: Fetch = fetch, now = Date.now(), host?: string) {
+export async function readWeather(report: Report, tz: string, fetchImpl: Fetch = fetch, now = Date.now(), host?: string, tld?: string) {
   const read = (path: string) => getJson(fetchImpl, path).catch(() => undefined);
+  if (tld) {
+    const out = tld === "*"
+      ? tldsReport(await getJson(fetchImpl, "weather-history?tlds"))
+      : tldReport(await getJson(fetchImpl, `weather-history?tld=${encodeURIComponent(tld)}`));
+    if (!out) throw new Error("the host registry could not be read");
+    return out;
+  }
   if (host) {
     const out = oneHostReport(await getJson(fetchImpl, `weather-history?host=${encodeURIComponent(host)}`), now);
     if (!out) throw new Error("the host could not be read");

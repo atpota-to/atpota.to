@@ -679,3 +679,91 @@ describe('new accounts made in bulk', () => {
     expect(d.bulk.map((h) => h.hostname)).toEqual(['pds.1095.me']);
   });
 });
+
+describe('/api/weather-history ?tld= and ?tlds (the host registry)', () => {
+  const T = Date.parse('2026-12-11T19:00:00.000Z');
+  const reg = (hostname: string, extra: Record<string, unknown> = {}) => ({
+    hostname,
+    status: 'active',
+    accounts: 3,
+    first_seen: '2026-12-11T19:00:00+00:00',
+    last_seen: '2026-12-11T18:30:00+00:00',
+    first_active: '2026-12-11',
+    last_active: '2026-12-11',
+    seeded: false,
+    ...extra,
+  });
+
+  it('lists one ending\'s hosts, listed now first, then the most accounts', async () => {
+    const urls: string[] = [];
+    const fetch = (async (url: string) => {
+      urls.push(url);
+      if (url.includes('atmosphere_host_tlds')) return Response.json([{ tld: 'gay', hosts: 3, listed: 2, active: 1, accounts: '41' }]);
+      return Response.json([
+        reg('gone.evil.gay', { accounts: 90, status: null, last_seen: '2026-11-01T00:00:00+00:00', first_seen: '2026-10-08T00:00:00+00:00', seeded: true, first_active: '2026-10-08', last_active: '2026-11-01' }),
+        reg('pds.emo.gay', { accounts: 41 }),
+        reg('idle.kera.gay', { accounts: 0, status: 'idle', first_active: null, last_active: null }),
+        reg('<b>.gay'),
+        reg('odd.state.gay', { status: 'sleepy', first_seen: 'nope' }),
+      ]);
+    }) as typeof globalThis.fetch;
+    const h = createHistoryHandlers({ fetch, now: () => T, env: () => ({}), log: () => undefined });
+    const res = await h.GET(new Request('https://atpota.to/api/weather-history?tld=.GAY'));
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe(RANGES.hour.cache);
+    expect(urls).toEqual([
+      `${SUPABASE_URL}/rest/v1/atmosphere_host_list?tld=eq.gay&bluesky=is.false&knot=is.false&select=hostname,status,accounts,first_seen,last_seen,first_active,last_active,seeded&order=accounts.desc.nullslast,hostname.asc&limit=${hosts.TLD_HOSTS_MAX + 1}`,
+      `${SUPABASE_URL}/rest/v1/atmosphere_host_tlds?tld=eq.gay&select=tld,hosts,listed,active,accounts`,
+    ]);
+    const body = (await res.json()) as { tld: hosts.TldHosts };
+    expect(body.tld.tld).toBe('gay');
+    expect(body.tld.counts).toEqual({ hosts: 3, listed: 2, active: 1, accounts: 41 });
+    expect(body.tld.hosts.map((x) => x.hostname)).toEqual(['pds.emo.gay', 'idle.kera.gay', 'gone.evil.gay']);
+    expect(body.tld.hosts[0]).toEqual({ hostname: 'pds.emo.gay', status: 'active', accounts: 41, listedNow: true, firstSeen: '2026-12-11T19:00:00.000Z', lastSeen: '2026-12-11T18:30:00.000Z', firstActive: '2026-12-11', lastActive: '2026-12-11' });
+    expect(body.tld.hosts[1]).toEqual({ hostname: 'idle.kera.gay', status: 'idle', accounts: 0, listedNow: true, firstSeen: '2026-12-11T19:00:00.000Z', lastSeen: '2026-12-11T18:30:00.000Z' });
+    expect(body.tld.hosts[2]).toMatchObject({ hostname: 'gone.evil.gay', status: null, listedNow: false, firstSeenOrEarlier: true });
+    expect(body.tld.truncated).toBeUndefined();
+  });
+
+  it('says when an ending has no hosts, and refuses what isn\'t one', async () => {
+    const fetch = (async () => Response.json([])) as unknown as typeof globalThis.fetch;
+    const h = createHistoryHandlers({ fetch, now: () => T, env: () => ({}), log: () => undefined });
+    const body = (await (await h.GET(new Request('https://atpota.to/api/weather-history?tld=plumbing'))).json()) as { tld: hosts.TldHosts };
+    expect(body.tld).toEqual({ tld: 'plumbing', counts: null, hosts: [] });
+    for (const bad of ['', 'a', 'gay.social', 'g%26y', 'x'.repeat(64)]) expect((await h.GET(new Request(`https://atpota.to/api/weather-history?tld=${bad}`))).status, bad).toBe(400);
+  });
+
+  it('cuts a long list and says so', async () => {
+    const rows = Array.from({ length: hosts.TLD_HOSTS_MAX + 1 }, (_, i) => reg(`h${i}.example.com`));
+    const fetch = (async (url: string) => Response.json(url.includes('atmosphere_host_tlds') ? [] : rows)) as unknown as typeof globalThis.fetch;
+    const h = createHistoryHandlers({ fetch, now: () => T, env: () => ({}), log: () => undefined });
+    const body = (await (await h.GET(new Request('https://atpota.to/api/weather-history?tld=com'))).json()) as { tld: hosts.TldHosts };
+    expect(body.tld.hosts).toHaveLength(hosts.TLD_HOSTS_MAX);
+    expect(body.tld.truncated).toBe(true);
+  });
+
+  it('lists every ending for ?tlds, checked', async () => {
+    const urls: string[] = [];
+    const fetch = (async (url: string) => {
+      urls.push(url);
+      return Response.json([{ tld: 'social', hosts: 400, listed: 380, active: 150, accounts: 90000 }, { tld: 'gay', hosts: 30, listed: 28, active: 20, accounts: '700' }, { tld: '<b>', hosts: 1, listed: 1, active: 1, accounts: 1 }]);
+    }) as typeof globalThis.fetch;
+    const h = createHistoryHandlers({ fetch, now: () => T, env: () => ({}), log: () => undefined });
+    const body = (await (await h.GET(new Request('https://atpota.to/api/weather-history?tlds'))).json()) as { tlds: hosts.TldCount[] };
+    expect(urls).toEqual([`${SUPABASE_URL}/rest/v1/atmosphere_host_tlds?select=tld,hosts,listed,active,accounts&order=listed.desc,hosts.desc,tld.asc&limit=${hosts.TLDS_MAX}`]);
+    expect(body.tlds).toEqual([
+      { tld: 'social', hosts: 400, listed: 380, active: 150, accounts: 90000 },
+      { tld: 'gay', hosts: 30, listed: 28, active: 20, accounts: 700 },
+    ]);
+  });
+
+  it('is unavailable, not empty, when the registry can\'t be read', async () => {
+    const fetch = (async () => new Response('no', { status: 404 })) as unknown as typeof globalThis.fetch;
+    const h = createHistoryHandlers({ fetch, now: () => T, env: () => ({}), log: () => undefined });
+    for (const q of ['tld=gay', 'tlds']) {
+      const res = await h.GET(new Request(`https://atpota.to/api/weather-history?${q}`));
+      expect(res.status, q).toBe(503);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+    }
+  });
+});
