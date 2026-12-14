@@ -50,7 +50,7 @@ import { ActivityDay, HostDirectory, readDirectory } from './host-activity.js';
 import { registerOf } from './hll.js';
 import { DEFAULT_RELAY, fetchHosts } from './hosts.js';
 import { LEAD_S } from './replay.js';
-import { supabaseRest } from './supabase.js';
+import { serviceKeyOf, supabaseRest } from './supabase.js';
 
 /** At most this many days in one run. */
 export const MAX_DAYS = 31;
@@ -289,9 +289,9 @@ async function main(argv) {
   const args = parseArgs(argv);
   const apiKey = process.env.JETSTREAM_API_KEY?.trim().replace(/^["']|["']$/g, '');
   const url = process.env.SUPABASE_URL?.trim();
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const key = serviceKeyOf();
   if (!apiKey) throw new Error('JETSTREAM_API_KEY must be set (make one at https://bsky.network/account)');
-  if (!args.dryRun && !(url && key)) throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set (or pass --dry-run)');
+  if (!args.dryRun && !(url && key)) throw new Error('SUPABASE_URL and SUPABASE_SECRET_KEY (or the legacy SUPABASE_SERVICE_ROLE_KEY) must be set (or pass --dry-run)');
   const directory = await directoryFor({ file: args.directory, relay: process.env.RELAY_URL?.trim() || DEFAULT_RELAY });
   const { Jetstream } = await loadSdk(process.env.JETSTREAM_SDK_DIR?.trim() || SDK_DIR);
   const rest = args.dryRun ? null : supabaseRest({ url, key });

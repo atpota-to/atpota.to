@@ -168,7 +168,7 @@ test('upserts on the primary keys, minute first, so a rewrite is idempotent', as
   assert.equal(calls[1].url, 'https://example.supabase.co/rest/v1/atmosphere_minute_app?on_conflict=minute%2Cdomain'.replace('%2C', ','));
   assert.equal(calls[0].init.headers.prefer, 'resolution=merge-duplicates,return=minimal');
   assert.equal(calls[0].init.headers.apikey, 'service-key');
-  assert.equal(calls[0].init.headers.authorization, 'Bearer service-key');
+  assert.equal(calls[0].init.headers.authorization, undefined, 'a key that is not a legacy JWT is never sent as a Bearer token');
 
   const failing = supabaseUpsert({ url: 'https://example.supabase.co', key: 'k', fetch: async () => new Response('{"code":"23514"}', { status: 400 }) });
   await assert.rejects(failing(rows), (err) => err.status === 400 && /atmosphere_minute: HTTP 400/.test(err.message));
@@ -270,7 +270,7 @@ test('with accounts: their counts on the rows, the minute\'s sketches, and its h
     ['minute', 'whtwnd.com', 3],
   ]);
   for (const c of db.calls.filter((c) => c.method === 'POST')) assert.equal(c.init.headers.prefer, 'resolution=merge-duplicates,return=minimal');
-  assert.equal(db.calls.find((c) => c.method === 'GET').init.headers.authorization, 'Bearer service-key');
+  assert.equal(db.calls.find((c) => c.method === 'GET').init.headers.apikey, 'service-key');
 });
 
 test('hours, days and months: every fifth minute, merged once, and picked up again after a restart', async () => {

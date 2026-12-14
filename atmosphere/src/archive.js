@@ -52,6 +52,7 @@ import { happenedUs, MAX_EARLIER_S } from './clock.js';
 import { Sketch } from './hll.js';
 import { LEAD_S, minuteCounter, parseArgs as parseReplayArgs, supabaseReplace } from './replay.js';
 import { mergeMinute, periodEnd, periodStart, sketchRows } from './rollup.js';
+import { authHeaders, serviceKeyOf } from './supabase.js';
 import { minuteRows, REQUEST_TIMEOUT_MS } from './writer.js';
 
 export const DEFAULT_HOST = 'https://jetstream.us-east.bsky.network';
@@ -219,7 +220,7 @@ export async function loadSdk(dir = SDK_DIR) {
 /** Hour and day sketch rows, inserted only where there are none (PostgREST, the service key). */
 export function sketchStore({ url, key, fetch = globalThis.fetch }) {
   const base = url.replace(/\/+$/, '');
-  const headers = { apikey: key, authorization: `Bearer ${key}` };
+  const headers = authHeaders(key);
   async function call(path, init = {}) {
     const res = await fetch(`${base}/rest/v1/${path}`, { ...init, headers: { ...headers, ...init.headers }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS * 3) });
     if (!res.ok) throw new Error(`${path.split('?')[0]}: HTTP ${res.status} ${(await res.text().catch(() => '')).slice(0, 200)}`);
@@ -365,9 +366,9 @@ async function main(argv) {
   const args = parseArgs(argv);
   const apiKey = process.env.JETSTREAM_API_KEY?.trim().replace(/^["']|["']$/g, '');
   const url = process.env.SUPABASE_URL?.trim();
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const key = serviceKeyOf();
   if (!apiKey) throw new Error('JETSTREAM_API_KEY must be set (make one at https://bsky.network/account)');
-  if (!args.dryRun && !(url && key)) throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set (or pass --dry-run)');
+  if (!args.dryRun && !(url && key)) throw new Error('SUPABASE_URL and SUPABASE_SECRET_KEY (or the legacy SUPABASE_SERVICE_ROLE_KEY) must be set (or pass --dry-run)');
   const { Jetstream } = await loadSdk(process.env.JETSTREAM_SDK_DIR?.trim() || SDK_DIR);
   const db = args.dryRun ? null : { ...supabaseReplace({ url, key }), ...sketchStore({ url, key }) };
   await backfill({ args, host: args.host ?? DEFAULT_HOST, apiKey, db, Jetstream });

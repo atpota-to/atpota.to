@@ -26,7 +26,7 @@ export function loadConfig(env = process.env) {
   const secret = opt(env, 'WEATHER_SECRET', '');
   if (secret.length < 32) throw new Error('WEATHER_SECRET must be set, at least 32 characters');
   const supabaseUrl = opt(env, 'SUPABASE_URL', '');
-  const supabaseKey = opt(env, 'SUPABASE_SERVICE_ROLE_KEY', '');
+  const supabaseKey = opt(env, 'SUPABASE_SECRET_KEY', '') || opt(env, 'SUPABASE_SERVICE_ROLE_KEY', '');
   const ledgerMinute = num(env, 'FORECAST_LEDGER_MINUTE', DEFAULT_LEDGER_MINUTE);
   if (!Number.isInteger(ledgerMinute) || ledgerMinute < 0 || ledgerMinute > 59) throw new Error(`env FORECAST_LEDGER_MINUTE is not a minute of the hour: ${ledgerMinute}`);
   return {

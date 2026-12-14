@@ -7,9 +7,25 @@ export const REQUEST_TIMEOUT_MS = 10_000;
 export const PAGE_ROWS = 1000;
 export const MAX_PAGES = 50;
 
+/**
+ * The Supabase service key: SUPABASE_SECRET_KEY (a new sb_secret_ key) if set, else the legacy
+ * SUPABASE_SERVICE_ROLE_KEY. Supabase is retiring the legacy JWT keys.
+ */
+export function serviceKeyOf(env = process.env) {
+  return (env.SUPABASE_SECRET_KEY?.trim() || env.SUPABASE_SERVICE_ROLE_KEY?.trim()) ?? '';
+}
+
+/**
+ * Headers that carry the key. A new sb_secret_ key goes in apikey only: it isn't a JWT, so it
+ * must not be sent as a Bearer token. A legacy key (a JWT, starting eyJ) also goes as Bearer.
+ */
+export function authHeaders(key) {
+  return key.startsWith('eyJ') ? { apikey: key, authorization: `Bearer ${key}` } : { apikey: key };
+}
+
 export function supabaseRest({ url, key, fetch = globalThis.fetch }) {
   const base = url.replace(/\/+$/, '');
-  const headers = { apikey: key, authorization: `Bearer ${key}` };
+  const headers = authHeaders(key);
 
   async function call(path, init) {
     const res = await fetch(`${base}/rest/v1/${path}`, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });

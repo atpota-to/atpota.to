@@ -32,6 +32,7 @@ import { eventOfMessage } from './atmosphere.js';
 import { happenedUs, MAX_EARLIER_S } from './clock.js';
 import { DEFAULT_URLS, REWIND_US, withCursor } from './jetstream.js';
 import { Station } from './station.js';
+import { authHeaders, serviceKeyOf } from './supabase.js';
 import { minuteRows, REQUEST_TIMEOUT_MS } from './writer.js';
 
 /** Start this long before --from: coverage begins on the second after the first event. */
@@ -185,7 +186,7 @@ export function replayWindow({
 /** Rewrites minutes in Supabase: their rows, then all their app rows. Throws on anything but success. */
 export function supabaseReplace({ url, key, fetch = globalThis.fetch }) {
   const base = url.replace(/\/+$/, '');
-  const headers = { apikey: key, authorization: `Bearer ${key}`, 'content-type': 'application/json' };
+  const headers = { ...authHeaders(key), 'content-type': 'application/json' };
   async function call(method, path, body, prefer, timeoutMs = REQUEST_TIMEOUT_MS) {
     const res = await fetch(`${base}/rest/v1/${path}`, {
       method,
@@ -247,8 +248,8 @@ async function main(argv) {
   const args = parseArgs(argv);
   const host = args.host ?? (process.env.JETSTREAM_URLS?.split(',')[0]?.trim() || DEFAULT_URLS[0]);
   const url = process.env.SUPABASE_URL?.trim();
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (!args.dryRun && !(url && key)) throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set (or pass --dry-run)');
+  const key = serviceKeyOf();
+  if (!args.dryRun && !(url && key)) throw new Error('SUPABASE_URL and SUPABASE_SECRET_KEY (or the legacy SUPABASE_SERVICE_ROLE_KEY) must be set (or pass --dry-run)');
   console.log(`replaying ${iso(args.fromSec)} to ${iso(args.toSec)} from ${host}${args.dryRun ? ' (dry run: nothing is written)' : ''}`);
 
   const whole = [];
