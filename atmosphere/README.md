@@ -277,7 +277,7 @@ to write:
 
 ```bash
 cd atmosphere
-printf 'SUPABASE_URL=https://zdzjtziydmwkxbzlkwxv.supabase.co\nSUPABASE_SERVICE_ROLE_KEY=%s\n' "<the key>" > .env   # .env is git-ignored
+printf 'SUPABASE_URL=https://zdzjtziydmwkxbzlkwxv.supabase.co\nSUPABASE_SECRET_KEY=%s\n' "<the key>" > .env   # .env is git-ignored
 node --env-file=.env src/backfill-hosts.js --from 2026-10-08 --dry-run   # prints each day, writes nothing
 node --env-file=.env src/backfill-hosts.js --from 2026-10-08             # writes them (reuses the dry run's cache)
 ```
@@ -711,7 +711,7 @@ station answers (a laptop) it just reads. To stop it, Ctrl-C; never `kill -STOP`
 |---|---|
 | `WEATHER_SECRET` | shared with Vercel as `ATMOSPHERE_STATION_SECRET`; at least 32 chars |
 | `PORT` | the localhost port, 8790 |
-| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | the atpota.to project. Without both, the writer is off and `/v1/now` still works |
+| `SUPABASE_URL`, `SUPABASE_SECRET_KEY` | the atpota.to project and a secret key (`sb_secret_...`). The legacy `SUPABASE_SERVICE_ROLE_KEY` is read if `SUPABASE_SECRET_KEY` isn't set. Without a URL and a key, the writer is off and `/v1/now` still works |
 | `JETSTREAM_URLS` | comma-separated; defaults to the two above |
 | `MAX_REPLAY_SECONDS` | how far back a cursor may reach (1800) |
 | `RELAY_URL` | whose list of PDS hosts to count (`https://relay1.us-east.bsky.network`) |

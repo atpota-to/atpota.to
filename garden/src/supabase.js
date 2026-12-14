@@ -6,9 +6,17 @@
 
 export const REQUEST_TIMEOUT_MS = 10_000;
 
+/**
+ * Headers that carry the key. A new sb_secret_ key goes in apikey only: it isn't a JWT, so it
+ * must not be sent as a Bearer token. A legacy key (a JWT, starting eyJ) also goes as Bearer.
+ */
+export function authHeaders(key) {
+  return key.startsWith('eyJ') ? { apikey: key, authorization: `Bearer ${key}` } : { apikey: key };
+}
+
 export function supabaseRest({ url, key, fetch = globalThis.fetch }) {
   const base = url.replace(/\/+$/, '');
-  const headers = { apikey: key, authorization: `Bearer ${key}` };
+  const headers = authHeaders(key);
 
   async function call(path, init) {
     let res;

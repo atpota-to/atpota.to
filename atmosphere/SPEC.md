@@ -281,7 +281,7 @@ filled by pg_cron. Its shape stays the same, so nothing downstream changes.
 | `PORT` | localhost port behind Caddy |
 | `WEATHER_SECRET` | shared with Vercel (`ATMOSPHERE_STATION_SECRET` there) |
 | `SUPABASE_URL` | project URL |
-| `SUPABASE_SERVICE_ROLE_KEY` | writes only; never leaves the droplet |
+| `SUPABASE_SECRET_KEY` (or the legacy `SUPABASE_SERVICE_ROLE_KEY`) | writes only; never leaves the droplet |
 
 ## Tests (required)
 
