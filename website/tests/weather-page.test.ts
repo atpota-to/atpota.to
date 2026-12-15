@@ -27,6 +27,7 @@ import {
   levelOf,
   ratesOf,
   renderHosts,
+  quietWords,
   hostsAge,
   hostsShare,
   renderReport,
@@ -142,6 +143,31 @@ describe('the atmosphere weather report', () => {
     expect([...report.querySelectorAll('[data-h-top] .weather-bars__label')].map((el) => el.textContent)).toEqual(['blacksky.app', 'eurosky.social']);
     renderHosts(report, { ...hosts, writing: null });
     expect(report.querySelector<HTMLElement>('[data-h-writing-wrap]')!.hidden).toBe(true);
+    // no hosts left out, nothing said
+    expect(report.querySelector<HTMLElement>('[data-h-quiet]')!.hidden).toBe(true);
+  });
+
+  it('names the hosts left out of the biggest, and why', () => {
+    const report = document.querySelector<HTMLElement>('[data-weather-report]')!;
+    const hosts = {
+      measuredAt: '2026-12-15T02:00:00.000Z', listed: 7000, active: 2400, bluesky: 90, independent: 2310, writing: null,
+      accounts: { bluesky: 24000000, independent: 480000 }, diversity: { index: 9, share: 1.96, spread: 21 },
+      top: [{ hostname: 'atproto.brid.gy', accounts: 71636 }, { hostname: 'blacksky.app', accounts: 44488 }],
+      quiet: [{ hostname: 'tdpl.io', accounts: 19848, writers: 0.4 }, { hostname: 'goodmkt.id', accounts: 19332, writers: 0 }],
+    };
+    renderHosts(report, hosts, Date.parse('2026-12-15T02:05:00.000Z'));
+    expect([...report.querySelectorAll('[data-h-top] .weather-bars__label')].map((el) => el.textContent)).toEqual(['atproto.brid.gy', 'blacksky.app']);
+    const note = report.querySelector<HTMLElement>('[data-h-quiet]')!;
+    expect(note.hidden).toBe(false);
+    expect(note.textContent).toBe('left out: tdpl.io (19.8k) and goodmkt.id (19.3k). they hold plenty of accounts, but on an average day this past week fewer than 1 in 1,000 of them wrote anything the network saw.');
+    expect(quietWords({ ...hosts, quiet: [hosts.quiet[0]!] })).toBe('left out: tdpl.io (19.8k). it holds plenty of accounts, but on an average day this past week fewer than 1 in 1,000 of them wrote anything the network saw.');
+    // more passed over than the station names: how many
+    expect(quietWords({ ...hosts, quiet: [...hosts.quiet, { hostname: 'pds.si46.world', accounts: 10891, writers: 0.7 }], quietCount: 11 })).toMatch(/^left out: tdpl\.io \(19\.8k\), goodmkt\.id \(19\.3k\), pds\.si46\.world \(10\.9k\) and 8 smaller hosts\. they hold/);
+    // by name only the ones that would have been among the ten with the most accounts
+    const nine = Array.from({ length: 9 }, (_, i) => ({ hostname: `big${i}.example`, accounts: 50000 - i }));
+    expect(quietWords({ ...hosts, top: nine, quiet: [{ hostname: 'tdpl.io', accounts: 19848, writers: 0.4 }, { hostname: 'gems.xyz', accounts: 7223, writers: 0.3 }], quietCount: 2 })).toMatch(/^left out: tdpl\.io \(19\.8k\) and 1 smaller host\. they hold/);
+    renderHosts(report, { ...hosts, quiet: [] });
+    expect(note.hidden).toBe(true);
   });
 
   it('says where accounts live in words', () => {
@@ -344,6 +370,24 @@ describe('trends', () => {
     expect(soFarWords({ t: 0, v: null, soFar: 30 }, String)).toEqual({ value: '30 so far', pace: '' });
     // a count that doesn't add up grows slower than the time heard: a quarter in, ×4^0.5
     expect(projectLast(pts, 75_000, 60_000, { exponent: 0.5 })[1]).toEqual({ t: 60_000, v: 60, soFar: 30 });
+  });
+
+  it("with a usual step to lean on, the estimate starts from it and moves to the step's own pace as it fills", () => {
+    const pts = [
+      { t: 0, v: 100 },
+      { t: 60_000, v: 30 },
+    ];
+    // a quarter in, on pace for 120 against a usual 200: a quarter of the way from 200 to 120
+    expect(projectLast(pts, 75_000, 60_000, { prior: 200 })[1]).toEqual({ t: 60_000, v: 180, soFar: 30 });
+    // three quarters in, mostly its own pace: 40 so far is on pace for about 53
+    expect(projectLast([pts[0]!, { t: 60_000, v: 40 }], 105_000, 60_000, { prior: 200 })[1]!.v).toBeCloseTo(0.75 * (40 / 0.75) + 0.25 * 200);
+    // too early to say from the clock alone still has an estimate: about the usual step
+    expect(projectLast(pts, 61_000, 60_000, { prior: 200 })[1]!.v).toBeCloseTo((1 / 60) * 30 * 60 + (59 / 60) * 200);
+    // never below what's in so far, however quiet a step usually is
+    expect(projectLast(pts, 75_000, 60_000, { prior: 0, exponent: 0 })[1]).toEqual({ t: 60_000, v: 30, soFar: 30 });
+    // no usual step, or a broken one: by the clock, as before
+    expect(projectLast(pts, 63_000, 60_000, { prior: null })[1]).toEqual({ t: 60_000, v: null, soFar: 30 });
+    expect(projectLast(pts, 75_000, 60_000, { prior: Number.NaN })[1]).toEqual({ t: 60_000, v: 120, soFar: 30 });
   });
 
   it("the header's line goes out dashed to an estimate, and solid when there's none", () => {

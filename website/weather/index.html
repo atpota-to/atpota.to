@@ -455,6 +455,7 @@
                     <div class="weather-hosts__list">
                         <h3 class="weather-hosts__subtitle">the biggest independent hosts, by accounts they hold</h3>
                         <ol class="weather-bars weather-bars--hosts" role="list" data-h-top data-host-list></ol>
+                        <p class="weather-tile__note" data-h-quiet hidden></p>
                     </div>
                 </div>
                 <!-- the hosts over the lens's window, from the station's censuses (src/scripts/weather-hosts.ts); "now" and the last hour show the last 24 hours -->
@@ -669,24 +670,31 @@
             </section>
 
             <!-- one host's own history, opened by tapping a host in any list (weather-host-panel.ts) -->
-            <dialog class="weather-host-panel" aria-labelledby="weather-host-panel-name" data-host-dialog>
-                <div class="weather-host-panel__head">
-                    <h2 class="weather-tile__title" id="weather-host-panel-name" data-hp-name></h2>
-                    <button type="button" class="weather-host-panel__close" data-hp-close aria-label="close">&times;</button>
+            <!-- a host's own weather (weather-host-panel.ts): its name and close stay put, the rest scrolls under them (modal.ts) -->
+            <dialog class="modal weather-host-panel" aria-labelledby="weather-host-panel-name" data-host-dialog>
+                <div class="modal__head">
+                    <h2 class="weather-tile__title modal__title" id="weather-host-panel-name" data-hp-name></h2>
+                    <button type="button" class="modal__close" data-hp-close data-modal-close aria-label="close">&times;</button>
                 </div>
-                <p class="weather-pds__line" data-hp-story></p>
-                <p class="weather-pds__line" data-hp-active hidden></p>
-                <p class="weather-pds__line" data-hp-moves hidden></p>
-                <figure class="weather-chart-card" hidden>
-                    <figcaption class="weather-chart-card__title">accounts hosted each day</figcaption>
-                    <div class="weather-chart" data-hp-chart></div>
-                </figure>
-                <figure class="weather-chart-card" hidden>
-                    <figcaption class="weather-chart-card__title">accounts that wrote something each day</figcaption>
-                    <div class="weather-chart" data-hp-active-chart></div>
-                </figure>
-                <p class="weather-tile__note" data-hp-estimated></p>
-                <p class="weather-tile__note"><a data-hp-visit href="#" rel="noopener" target="_blank">explore this host on aturi</a>: its software, its terms, and the accounts it holds</p>
+                <div class="modal__body scroll-fade" data-modal-body>
+                    <p class="weather-pds__line" data-hp-story></p>
+                    <p class="weather-pds__line" data-hp-active hidden></p>
+                    <p class="weather-pds__line" data-hp-moves hidden></p>
+                    <figure class="weather-chart-card" hidden>
+                        <figcaption class="weather-chart-card__title">accounts hosted each day</figcaption>
+                        <div class="weather-chart" data-hp-chart></div>
+                    </figure>
+                    <figure class="weather-chart-card" hidden>
+                        <figcaption class="weather-chart-card__title">accounts that wrote something each day</figcaption>
+                        <div class="weather-chart" data-hp-active-chart></div>
+                    </figure>
+                    <p class="weather-tile__note" data-hp-estimated></p>
+                    <p class="weather-tile__note"><a data-hp-visit href="#" rel="noopener" target="_blank">explore this host on aturi</a>: its software, its terms, and the accounts it holds</p>
+                </div>
+                <!-- there's more below: shown until the reader scrolls; screen readers and keyboards scroll the body as it is -->
+                <button type="button" class="modal__more" data-modal-more tabindex="-1" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
             </dialog>
 
             <section class="tile weather-tile weather-how" aria-labelledby="weather-how-title">

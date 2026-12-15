@@ -23,6 +23,16 @@
 // Tangled's knots are left out (knots.js): git servers the relay lists beside the PDS
 // hosts, whose "accounts" are git repositories. A census says how many it left out.
 //
+// The biggest independent hosts (`top`) are the ones with the most accounts that anyone
+// is actually on: a host where fewer than 1 in 1,000 of its accounts wrote anything the
+// network saw on an average day of the last week is left out (isQuiet), and named in
+// `quiet` instead. The relay counts every account a host holds, including ones it
+// throttles and never passes on, so a host can hold tens of thousands of accounts nobody
+// on the network ever hears from (tdpl.io in December 2026: about 20,000, a bridge whose
+// accounts the relay throttled, and 0 to 2 of them seen writing a day). Who writes comes
+// from host-activity.js, which only knows a host's accounts once it has read its list of
+// them, so a host it knows too few of isn't judged.
+//
 // With Supabase, each census is also kept (createHostWriter): a row of its counts in
 // atmosphere_hosts, and a row per active host for the day in atmosphere_host_day
 // (atmosphere/sql/atmosphere_hosts.sql), for the weather report's trends. The day rows
@@ -43,6 +53,17 @@ export const MAX_PAGES = 50;
 export const PAGE_TIMEOUT_MS = 15_000;
 /** How many independent hosts a reading names. */
 export const TOP_HOSTS = 10;
+/**
+ * A host is too quiet to rank among the biggest when fewer than this share of its accounts
+ * wrote anything on an average day: 1 in 1,000. A busy host is well above it (eurosky.social
+ * about 1 in 5, pds.wsocial.network 1 in 70, certified.one 1 in 500 in December 2026).
+ */
+export const QUIET_SHARE = 0.001;
+/**
+ * And it's only judged when the station knows at least this share of the accounts the relay
+ * says it holds: otherwise nobody seen writing may only mean the station couldn't read its list.
+ */
+export const QUIET_KNOWN_SHARE = 0.1;
 /**
  * Independent hosts by how many accounts they hold: none, one (someone's own), up to 10,
  * 100, 1,000, 10,000, and more. `sizes` counts the hosts in each, `sizeAccounts` the
@@ -69,6 +90,19 @@ export function isHostname(value) {
 
 const isCount = (x) => typeof x === 'number' && Number.isFinite(x) && x >= 0;
 const round2 = (n) => Math.round(n * 100) / 100;
+const round1 = (n) => Math.round(n * 10) / 10;
+
+/**
+ * Whether a host with `accounts` (the relay's count) is too quiet to rank among the biggest,
+ * from what the station saw of it over the last week (host-activity.js): `writers`, how many of
+ * its accounts wrote anything on an average day, and `known`, how many of its accounts the
+ * station knows. Not judged, so not quiet, without them or when the station knows too few.
+ */
+export function isQuiet(accounts, seen) {
+  if (!seen || !isCount(seen.writers) || !isCount(seen.known) || seen.known === 0) return false;
+  if (seen.known < accounts * QUIET_KNOWN_SHARE) return false;
+  return seen.writers < seen.known * QUIET_SHARE;
+}
 
 /** One listHosts entry as { hostname, status, accounts, seq }, or null if it doesn't look right. */
 export function hostOf(h) {
@@ -108,14 +142,19 @@ export async function fetchHosts(fetchImpl, relay = DEFAULT_RELAY) {
  * one small entry per host the relay lists, nothing else.
  */
 export class HostCensus {
-  /** `knots`: { isKnot(hostname), ready } (knots.js createKnotCheck), or null to count every host. */
-  constructor({ knots = null } = {}) {
+  /**
+   * `knots`: { isKnot(hostname), ready } (knots.js createKnotCheck), or null to count every host.
+   * `activity`: { seenOn(hostname) } (host-activity.js), what the station saw of each host
+   * over the last week, or null to rank the biggest hosts by accounts alone.
+   */
+  constructor({ knots = null, activity = null } = {}) {
     /** hostname -> { seq, movedAt } (movedAt null: not seen to move yet). */
     this.seen = new Map();
     this.hosts = null;
     this.at = null;
     this.firstAt = null;
     this.knots = knots;
+    this.activity = activity;
   }
 
   /** Takes a whole census, taken at `nowMs`. */
@@ -144,6 +183,7 @@ export class HostCensus {
       writing,
       writingMinutes: watched > 0 ? Math.round(Math.min(watched, WRITING_MS) / 60_000) : null,
       isKnot: this.knots ? (h) => this.knots.isKnot(h) : undefined,
+      seenOn: this.activity ? (h) => this.activity.seenOn(h) : undefined,
     });
   }
 }
@@ -153,8 +193,10 @@ export class HostCensus {
  * Bluesky's and everyone else's, how many wrote lately, the accounts on each side, the
  * hosting diversity ({ index, share, spread }), and the independent hosts with the most
  * accounts. Hosts `isKnot` names aren't counted in any of it; `knots` says how many.
+ * `seenOn(hostname)` says what the station saw of a host this past week ({ writers, known },
+ * or null): a host too quiet to rank (isQuiet) is left out of `top` and named in `quiet`.
  */
-export function summarizeHosts(all, { measuredAt, writing = () => false, writingMinutes = null, isKnot = () => false } = {}) {
+export function summarizeHosts(all, { measuredAt, writing = () => false, writingMinutes = null, isKnot = () => false, seenOn = () => null } = {}) {
   const hosts = all.filter((h) => !isKnot(h.hostname));
   const active = hosts.filter((h) => h.status === 'active');
   const bluesky = active.filter((h) => isBlueskyHost(h.hostname));
@@ -175,16 +217,36 @@ export function summarizeHosts(all, { measuredAt, writing = () => false, writing
     knots: all.length - hosts.length,
     accounts,
     diversity: { index: diversityIndex(share, spread), share, spread },
-    top: independent
-      .filter((h) => h.accounts > 0 && isHostname(h.hostname))
-      .sort((a, b) => b.accounts - a.accounts || (a.hostname < b.hostname ? -1 : 1))
-      .slice(0, TOP_HOSTS)
-      .map((h) => ({ hostname: h.hostname, accounts: h.accounts })),
+    ...biggestOf(independent, seenOn),
     statuses: statusesOf(hosts),
     sizes: sizesOf(independent),
     sizeAccounts: sizesOf(independent, (h) => h.accounts),
     tlds: tldsOf(independent),
   };
+}
+
+/**
+ * The independent hosts with the most accounts, TOP_HOSTS of them, leaving out the ones too
+ * quiet to rank: { top: [{ hostname, accounts }], quiet: [{ hostname, accounts, writers }] }.
+ * `quiet` is the biggest TOP_HOSTS of the ones passed over on the way (there were 11 by
+ * 4,000 accounts in December 2026), so the two together always hold the TOP_HOSTS hosts with
+ * the most accounts, whoever is on them. `quietCount` is how many were passed over in all,
+ * and `writers` how many of a quiet host's accounts wrote on an average day this past week.
+ */
+export function biggestOf(independent, seenOn = () => null) {
+  const ranked = independent.filter((h) => h.accounts > 0 && isHostname(h.hostname)).sort((a, b) => b.accounts - a.accounts || (a.hostname < b.hostname ? -1 : 1));
+  const top = [];
+  const quiet = [];
+  let quietCount = 0;
+  for (const h of ranked) {
+    if (top.length >= TOP_HOSTS) break;
+    const seen = seenOn(h.hostname);
+    if (isQuiet(h.accounts, seen)) {
+      quietCount++;
+      if (quiet.length < TOP_HOSTS) quiet.push({ hostname: h.hostname, accounts: h.accounts, writers: round1(seen.writers) });
+    } else top.push({ hostname: h.hostname, accounts: h.accounts });
+  }
+  return { top, quiet, quietCount };
 }
 
 /** Every listed host by the relay's state for it ({ active, idle, offline, throttled, banned, other }). */

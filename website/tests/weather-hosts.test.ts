@@ -408,6 +408,17 @@ describe('where the atmosphere lives: the census tiles', () => {
     expect(report.querySelector('[data-p-top10]')!.textContent).toBe('the 2 biggest independent hosts hold 22% of the accounts on independent hosts; the other 1,796 share the rest.');
     expect(topTenShare({ ...census, top: [] })).toBeNull();
   });
+
+  it('counts the hosts left out of the biggest in what the top ten hold: they hold those accounts', () => {
+    const report = document.querySelector<HTMLElement>('[data-weather-report]')!;
+    const top = [{ hostname: 'eurosky.social', accounts: 38036 }, { hostname: 'blacksky.app', accounts: 42900 }];
+    const quiet = [{ hostname: 'tdpl.io', accounts: 19848, writers: 0.4 }];
+    renderHostCensus(report, { ...census, top, quiet, sizes: [8, 764, 737, 204, 58, 18, 9], sizeAccounts: [0, 764, 3000, 7000, 20000, 60000, 273102] });
+    // 100,784 of 363,866
+    expect(topTenShare({ ...census, top, quiet })).toBeCloseTo(27.7, 1);
+    expect(report.querySelector('[data-p-top10]')!.textContent).toBe('the 3 biggest independent hosts hold 28% of the accounts on independent hosts; the other 1,795 share the rest.');
+    expect(topTenShare({ ...census, top: [], quiet })).toBeCloseTo(5.5, 1);
+  });
 });
 
 describe('the hosting diversity scale', () => {

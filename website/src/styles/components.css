@@ -1472,6 +1472,29 @@ html:has(.blog-signin[open]) {
   }
 }
 
+/* Closing (src/scripts/modal.ts): it sinks away, or on a phone slides back down. */
+@media (prefers-reduced-motion: no-preference) {
+  .blog-signin[open][data-closing] {
+    animation: modal-out 180ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  }
+
+  .blog-signin[open][data-closing]::backdrop {
+    animation: modal-fade-out 180ms ease forwards;
+  }
+}
+
+@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
+  .blog-signin[open][data-closing] {
+    animation: signin-sheet-out 240ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  }
+}
+
+@keyframes signin-sheet-out {
+  to {
+    transform: translateY(100%);
+  }
+}
+
 @media print {
   .blog-signin {
     display: none !important;
@@ -2195,5 +2218,236 @@ html[data-theme="dark"] .weather-sun__night {
 @media (forced-colors: active) {
   .weather-spark path {
     stroke: CanvasText;
+  }
+}
+
+/* ---------- scroll fades (src/scripts/scroll-fades.ts) ----------
+   A scroller fades out at an edge while there's more to scroll that way: up and down, and
+   sideways for something wide (a table, a row of chips). data-more names the ways. The
+   fades grow and shrink rather than snap, where custom properties can animate. */
+
+@property --fade-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-bottom {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.scroll-fade {
+  --fade-top: 0px;
+  --fade-bottom: 0px;
+  --fade-start: 0px;
+  --fade-end: 0px;
+  --fade-y: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
+  --fade-x: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent);
+  -webkit-mask-image: var(--fade-y), var(--fade-x);
+  -webkit-mask-composite: source-in;
+  mask-image: var(--fade-y), var(--fade-x);
+  mask-composite: intersect;
+  transition: --fade-top var(--dur) ease, --fade-bottom var(--dur) ease, --fade-start var(--dur) ease, --fade-end var(--dur) ease;
+}
+
+.scroll-fade[data-more~="top"] {
+  --fade-top: 28px;
+}
+
+.scroll-fade[data-more~="bottom"] {
+  --fade-bottom: 56px;
+}
+
+.scroll-fade[data-more~="start"] {
+  --fade-start: 32px;
+}
+
+.scroll-fade[data-more~="end"] {
+  --fade-end: 32px;
+}
+
+/* ---------- modal detail panels (src/scripts/modal.ts) ----------
+   A header with the title and a close button that stays put, a line under it, and a body
+   that scrolls under it, fading at its edges while there's more (.scroll-fade), with a
+   chevron at the foot until the reader starts scrolling. It rises in when it opens and
+   sinks away when it closes (data-closing, while the closing animation runs). */
+
+html:has(.modal[open]) {
+  overflow: hidden;
+}
+
+.modal {
+  --modal-pad: 20px;
+  width: min(560px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 48px);
+  padding: 0;
+  border: 0;
+  border-radius: 28px;
+  background: var(--card);
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+}
+
+.modal[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.modal::backdrop {
+  background: rgba(61, 47, 27, 0.45);
+  background: var(--scrim, rgba(61, 47, 27, 0.45));
+}
+
+.modal__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 14px 12px var(--modal-pad);
+  border-bottom: 1px solid var(--line);
+}
+
+.modal__title {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.modal__close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.modal__close:hover {
+  background: var(--line);
+}
+
+.modal__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 16px var(--modal-pad) max(24px, env(safe-area-inset-bottom));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* the chevron: there's more below, until the reader scrolls (the body says "bottom" alone only at the top) */
+.modal__more {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 4px 14px rgba(61, 47, 27, 0.16);
+  cursor: pointer;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, 6px);
+  transition: opacity var(--dur) ease, transform var(--dur) var(--ease-out), visibility 0s linear var(--dur);
+}
+
+.modal__body[data-more="bottom"] ~ .modal__more {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+  transition: opacity var(--dur) ease, transform var(--dur) var(--ease-out), visibility 0s;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .modal[open] {
+    animation: modal-in var(--dur-spring) var(--ease-spring);
+  }
+
+  .modal[open]::backdrop {
+    animation: modal-fade-in var(--dur) ease;
+  }
+
+  .modal[open][data-closing] {
+    animation: modal-out 180ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  }
+
+  .modal[open][data-closing]::backdrop {
+    animation: modal-fade-out 180ms ease forwards;
+  }
+
+  .modal__body[data-more="bottom"] ~ .modal__more svg {
+    animation: modal-nudge 1.6s ease-in-out 600ms infinite;
+  }
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.96);
+  }
+}
+
+@keyframes modal-out {
+  to {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+}
+
+@keyframes modal-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes modal-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes modal-nudge {
+  0%,
+  60%,
+  100% {
+    transform: none;
+  }
+
+  30% {
+    transform: translateY(3px);
   }
 }

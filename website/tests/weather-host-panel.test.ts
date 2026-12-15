@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { axisRange, renderChart, segments } from '../src/scripts/weather-chart.js';
-import { activeStory, estimatedWords, hostStory, initHostPanel, moveStory, toOneHost, type OneHost } from '../src/scripts/weather-host-panel.js';
+import { activeStory, estimatedWords, hostStory, initHostPanel, moveStory, renderHostPanel, toOneHost, usualDay, type OneHost } from '../src/scripts/weather-host-panel.js';
 import { renderBars } from '../src/scripts/weather-page.js';
 
 // Tap a host, see its own weather.
@@ -84,6 +84,58 @@ describe('who is active on a host', () => {
     expect(activeStory(EUROSKY)).toBe('');
     const counted = { ...EUROSKY, days: EUROSKY.days.map((d, i) => (i ? { ...d, active: 1000 + i } : d)) };
     expect(activeStory(counted)).toBe('1,002 accounts wrote something on oct 22 (2.6% of them).');
+  });
+
+  it('tells of the last whole day, not today\'s so far, which reads low until the day is out', () => {
+    const now = Date.parse('2026-10-22T02:00:00Z');
+    const counted = { ...EUROSKY, days: EUROSKY.days.map((d, i) => (i ? { ...d, active: i === 1 ? 9000 : 400 } : d)) };
+    expect(activeStory(counted, now)).toBe('9,000 accounts wrote something on oct 21 (23.7% of them).');
+    // only today counted yet: so far, and says so
+    const first = { ...EUROSKY, days: [{ ...EUROSKY.days[2]!, active: 400 }] };
+    expect(activeStory(first, now)).toBe('400 accounts have written something so far today (1.1% of them).');
+  });
+
+  it('charts today, still counting, as an estimate for the day rather than a dip', () => {
+    document.body.innerHTML = MAIN;
+    const dialog = document.querySelector<HTMLElement>('[data-host-dialog]')!;
+    const chart = dialog.querySelector<HTMLElement>('[data-hp-active-chart]')!;
+    Object.defineProperty(chart, 'clientWidth', { configurable: true, value: 480 });
+    const days = ['2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15'].map((day, i) => ({ day, accounts: 59000, estimated: false, active: i < 3 ? 900 : 90 }));
+    const host = { hostname: 'app.aidme.site', bluesky: false, days, moves: [] };
+    // half the day heard, 90 so far against a usual 900: about halfway between its own pace
+    // (90 / 0.5^0.65, 141) and the usual day, not a fall to 90
+    renderHostPanel(dialog, host, host.hostname, Date.parse('2026-12-15T12:00:00Z'));
+    expect(chart.querySelector('.weather-chart__line--projected')).not.toBeNull();
+    expect(chart.querySelector('.weather-chart__dot--projected')).not.toBeNull();
+    chart.querySelector<SVGElement>('svg')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    expect(chart.textContent).toMatch(/90 so far.*on pace for about 521/);
+    // two hours in, when a host whose people are asleep has barely started: still about its usual day
+    const early = { ...host, days: host.days.map((d, i) => (i === 3 ? { ...d, active: 6 } : d)) };
+    renderHostPanel(dialog, early, early.hostname, Date.parse('2026-12-15T02:00:00Z'));
+    expect(chart.querySelector('.weather-chart__dot--projected')).not.toBeNull();
+    // the day before today is the one in words
+    expect(dialog.querySelector('[data-hp-active]')!.textContent).toBe('900 accounts wrote something on dec 14 (1.5% of them).');
+    // a whole day behind it: drawn as it is
+    renderHostPanel(dialog, host, host.hostname, Date.parse('2026-12-16T12:00:00Z'));
+    expect(chart.querySelector('.weather-chart__line--projected')).toBeNull();
+  });
+});
+
+describe("a host's usual day", () => {
+  const day = (d: string, v: number | null) => ({ t: Date.parse(`${d}T00:00:00Z`), v });
+  const NOW = Date.parse('2026-12-15T03:00:00Z');
+
+  it('is the median of the whole days before today, so one odd day does not move it', () => {
+    const pts = [day('2026-12-12', 1000), day('2026-12-13', 40), day('2026-12-14', 1100), day('2026-12-15', 70)];
+    expect(usualDay(pts, NOW)).toBe(1000);
+    expect(usualDay(pts.slice(1), NOW)).toBe(570);
+  });
+
+  it('looks back a week at most, skips days without a count, and has nothing before a whole day', () => {
+    const month = Array.from({ length: 20 }, (_, i) => day(new Date(Date.parse('2026-11-25T00:00:00Z') + i * 86_400_000).toISOString().slice(0, 10), i < 13 ? 5000 : 100));
+    expect(usualDay([...month, day('2026-12-15', 3)], NOW)).toBe(100);
+    expect(usualDay([day('2026-12-13', null), day('2026-12-14', 300)], NOW)).toBe(300);
+    expect(usualDay([day('2026-12-15', 70)], NOW)).toBeNull();
   });
 });
 
@@ -182,6 +234,38 @@ describe('the host panel', () => {
     expect(dialog.hasAttribute('open')).toBe(true);
     await vi.waitFor(() => expect(dialog.querySelector('[data-hp-story]')!.textContent).toMatch(/^38,036/));
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps its name and close button in a header, over a body that scrolls under it', () => {
+    const dialog = document.querySelector<HTMLDialogElement>('[data-host-dialog]')!;
+    const head = dialog.querySelector('.modal__head')!;
+    const body = dialog.querySelector('[data-modal-body]')!;
+    expect(head.querySelector('[data-hp-name]')).not.toBeNull();
+    expect(head.querySelector('[data-hp-close]')?.hasAttribute('data-modal-close')).toBe(true);
+    // everything else is in the body, the chevron after it
+    for (const sel of ['[data-hp-story]', '[data-hp-active]', '[data-hp-moves]', '[data-hp-chart]', '[data-hp-active-chart]', '[data-hp-estimated]', '[data-hp-visit]']) expect(body.querySelector(sel)).not.toBeNull();
+    expect(body.classList.contains('scroll-fade')).toBe(true);
+    expect(body.nextElementSibling?.hasAttribute('data-modal-more')).toBe(true);
+    expect(dialog.querySelector('[data-modal-more]')!.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('closes on Esc, and sends focus back to the host it opened from', async () => {
+    const report = document.querySelector<HTMLElement>('[data-weather-report]')!;
+    initHostPanel(report, (async () => Response.json({ host: EUROSKY })) as unknown as typeof fetch);
+    const list = report.querySelector<HTMLElement>('[data-h-top]')!;
+    renderBars(list, [{ label: 'eurosky.social', perSecond: 38036, count: 38036, value: '38k' }], undefined);
+    await Promise.resolve();
+    const row = list.querySelector<HTMLElement>('li')!;
+    row.click();
+    const dialog = document.querySelector<HTMLDialogElement>('[data-host-dialog]')!;
+    expect(dialog.hasAttribute('open')).toBe(true);
+    const cancel = new Event('cancel', { cancelable: true });
+    dialog.dispatchEvent(cancel);
+    expect(cancel.defaultPrevented).toBe(true);
+    expect(dialog.hasAttribute('open')).toBe(false);
+    // jsdom's dialog: "close" comes from close(), where it has one
+    if (typeof dialog.close !== 'function') dialog.dispatchEvent(new Event('close'));
+    expect(document.activeElement).toBe(row);
   });
 
   it('apologizes when the history does not come', async () => {

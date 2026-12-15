@@ -24,6 +24,11 @@
 // idempotent.
 //
 // No DID is written anywhere: the directory file holds the numbers, Supabase the sketches.
+//
+// And once a day it reads the last WEEK_DAYS whole days' counts back (readWeek), so the
+// census can tell a big host people are on from one that's big on paper (hosts.js
+// isQuiet): `seenOn(hostname)` is how many of a host's accounts wrote on an average day,
+// and how many of its accounts the directory knows.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -40,6 +45,10 @@ export const MAX_PAGES_PER_HOST = 1000;
 export const PAGE_TIMEOUT_MS = 15_000;
 /** The row for every independent host together. */
 export const ALL_INDEPENDENT = '*';
+/** How many whole days a host's writers are averaged over. */
+export const WEEK_DAYS = 7;
+/** With fewer days than this counted in the week, nobody's judged: the station wasn't counting. */
+export const WEEK_MIN_DAYS = 3;
 const USER_AGENT = 'atpota.to weather station (https://atpota.to/weather)';
 
 const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -83,6 +92,13 @@ export class HostDirectory {
     if (host === null) this.accounts.delete(key);
     else this.accounts.set(key, this.indexOf(host));
     this.journal?.push([key, host]);
+  }
+
+  /** How many accounts the directory has on each host: hostname -> accounts. */
+  countByHost() {
+    const n = new Array(this.hosts.length).fill(0);
+    for (const i of this.accounts.values()) n[i]++;
+    return new Map(this.hosts.map((h, i) => [h, n[i]]));
   }
 
   /** The independent host an account lives on, or null for Bluesky's (or not known). */
@@ -220,6 +236,28 @@ export class ActivityDay {
 }
 
 /**
+ * Each independent host's writers on an average day over the WEEK_DAYS whole UTC days before
+ * `nowMs`, from atmosphere_host_active_day: hostname -> accounts a day, averaged over the days
+ * the station counted (the ones with a row for every host together, ALL_INDEPENDENT). A host
+ * nobody wrote on has no row, and isn't in it. Null when fewer than WEEK_MIN_DAYS were counted.
+ */
+export async function readWeek(getAll, nowMs) {
+  const from = dayOf(nowMs - WEEK_DAYS * 86_400_000);
+  const to = dayOf(nowMs);
+  const rows = await getAll(`atmosphere_host_active_day?select=day,hostname,dids&day=gte.${from}&day=lt.${to}&order=day,hostname`);
+  const days = new Set();
+  const sums = new Map();
+  for (const r of rows) {
+    if (typeof r?.day !== 'string' || typeof r.hostname !== 'string' || typeof r.dids !== 'number' || !Number.isFinite(r.dids) || r.dids < 0) continue;
+    if (r.hostname === ALL_INDEPENDENT) {
+      if (r.dids > 0) days.add(r.day);
+    } else sums.set(r.hostname, (sums.get(r.hostname) ?? 0) + r.dids);
+  }
+  if (days.size < WEEK_MIN_DAYS) return null;
+  return new Map([...sums].map(([h, n]) => [h, n / days.size]));
+}
+
+/**
  * The station's part: `see` every Jetstream message, `onPlcEntry` every PLC operation
  * (plc-watch.js), `onCensus` after each host census, which reads the directory when it's
  * missing or a week old and writes today's rows.
@@ -229,6 +267,12 @@ export function createHostActivity({ upsert, getAll, log, file = null, fetchImpl
   let today = null;
   let finished = null;
   let reading = null;
+  /** The last week's writers a day by host (readWeek), the day it was read for, and the directory's counts. */
+  let week = null;
+  let weekFor = null;
+  let known = null;
+  let knownFor = null;
+  let weekReading = null;
 
   const dayFor = (ms) => {
     const d = dayOf(ms);
@@ -272,9 +316,40 @@ export function createHostActivity({ upsert, getAll, log, file = null, fetchImpl
     }
   }
 
+  /** Reads the last week's writers once a day; a failed read is tried again next census. */
+  function refreshWeek() {
+    const day = dayOf(now());
+    if (weekFor === day) return Promise.resolve();
+    weekReading ??= (async () => {
+      try {
+        week = await readWeek(getAll, now());
+        weekFor = day;
+        knownFor = null; // and the directory counted again, with the day's moves in it
+        if (!week) log?.warn('too few days of host activity to judge hosts by');
+        else log?.info('week of host activity read', { hosts: week.size });
+      } catch (err) {
+        log?.warn('could not read the week of host activity', { err: err?.message ?? String(err) });
+      } finally {
+        weekReading = null;
+      }
+    })();
+    return weekReading;
+  }
+
+  /** What the station saw of a host this past week: { writers (a day, on average), known (its accounts in the directory) }, or null. */
+  function seenOn(hostname) {
+    if (!week) return null;
+    if (knownFor !== directory) {
+      known = directory.countByHost();
+      knownFor = directory;
+    }
+    return { writers: week.get(hostname) ?? 0, known: known.get(hostname) ?? 0 };
+  }
+
   async function onCensus(census) {
     const stale = directory.readAt === null || now() - directory.readAt > DIRECTORY_MAX_AGE_MS;
     if (stale && !reading) reading = startReading(census);
+    await refreshWeek();
     dayFor(now());
     // what's there already (an earlier run's, a backfill's) merged in before writing over it
     for (const day of [finished, today]) {
@@ -305,6 +380,8 @@ export function createHostActivity({ upsert, getAll, log, file = null, fetchImpl
     onCensus,
     /** The independent host the directory has an account on, or null: Bluesky's, or not known (plc-watch.js livedOn). */
     hostOf: (did) => directory.hostOf(did),
+    seenOn,
+    refreshWeek,
     get directory() {
       return directory;
     },

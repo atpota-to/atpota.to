@@ -1,7 +1,7 @@
 // The census of PDS hosts: paging the relay's list, what moved, and the reading's `hosts`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sizesOf, statusesOf, tldsOf, createHostWriter, fetchHosts, HostCensus, hostOf, hostRows, isBlueskyHost, isHostname, MAX_PENDING_CENSUSES, STALE_MS, summarizeHosts, WRITING_MS } from '../src/hosts.js';
+import { biggestOf, sizesOf, statusesOf, tldsOf, createHostWriter, fetchHosts, HostCensus, hostOf, hostRows, isBlueskyHost, isHostname, isQuiet, MAX_PENDING_CENSUSES, STALE_MS, summarizeHosts, TOP_HOSTS, WRITING_MS } from '../src/hosts.js';
 
 const host = (hostname, accounts, status = 'active', seq = 1) => ({ hostname, accounts, status, seq });
 
@@ -50,6 +50,87 @@ test('summarizeHosts: counts, accounts, hosting diversity, top hosts', () => {
     { hostname: 'blacksky.app', accounts: 1000 },
     { hostname: 'eurosky.social', accounts: 1000 },
   ]);
+  // without anything seen of the hosts, nobody's too quiet
+  assert.deepEqual(s.quiet, []);
+  assert.equal(s.quietCount, 0);
+});
+
+test('isQuiet: fewer than 1 in 1,000 of the accounts the station knows wrote on an average day', () => {
+  // tdpl.io in December 2026: about 20,000 accounts, the relay throttling them, 0 to 2 seen writing a day
+  assert.equal(isQuiet(19848, { writers: 0.4, known: 19848 }), true);
+  // certified.one: quiet, but people are on it
+  assert.equal(isQuiet(15393, { writers: 33, known: 15239 }), false);
+  // right at the line counts
+  assert.equal(isQuiet(5000, { writers: 5, known: 5000 }), false);
+  assert.equal(isQuiet(5000, { writers: 4.9, known: 5000 }), true);
+  // judged on the accounts the station knows, when it knows more than the relay counts
+  assert.equal(isQuiet(20000, { writers: 30, known: 47000 }), true);
+});
+
+test('isQuiet: a host the station knows too little of is not judged', () => {
+  // nothing seen: not read yet, or no activity counter at all
+  assert.equal(isQuiet(19848, null), false);
+  assert.equal(isQuiet(19848, undefined), false);
+  // its list of accounts couldn't be read: nobody seen writing means nothing
+  assert.equal(isQuiet(45000, { writers: 0, known: 0 }), false);
+  assert.equal(isQuiet(45000, { writers: 0, known: 4499 }), false);
+  // a tenth of them is enough to go on
+  assert.equal(isQuiet(45000, { writers: 0, known: 4500 }), true);
+  assert.equal(isQuiet(100, { writers: Number.NaN, known: 100 }), false);
+});
+
+test('biggestOf: the hosts with the most accounts, less the quiet ones, which are named', () => {
+  const seen = {
+    'brid.gy': { writers: 8000, known: 70000 },
+    'tdpl.io': { writers: 0.4, known: 47000 },
+    'blacksky.app': { writers: 2300, known: 44000 },
+    'pds.si46.world': { writers: 0.7, known: 11000 },
+    'certified.one': { writers: 33, known: 15000 },
+  };
+  const hosts = [host('brid.gy', 71636), host('tdpl.io', 19848), host('blacksky.app', 44488), host('pds.si46.world', 10891), host('certified.one', 15393)];
+  const { top, quiet, quietCount } = biggestOf(hosts, (h) => seen[h] ?? null);
+  assert.deepEqual(top.map((h) => h.hostname), ['brid.gy', 'blacksky.app', 'certified.one']);
+  assert.equal(quietCount, 2);
+  assert.deepEqual(quiet, [
+    { hostname: 'tdpl.io', accounts: 19848, writers: 0.4 },
+    { hostname: 'pds.si46.world', accounts: 10891, writers: 0.7 },
+  ]);
+});
+
+test('biggestOf: the list still fills, and a quiet host past it is not named', () => {
+  const hosts = Array.from({ length: 15 }, (_, i) => host(`h${String(i).padStart(2, '0')}.example`, 10000 - i));
+  const quietOnes = new Set(['h01.example', 'h03.example', 'h14.example']);
+  const { top, quiet } = biggestOf(hosts, (h) => ({ writers: quietOnes.has(h) ? 0 : 500, known: 9000 }));
+  assert.equal(top.length, TOP_HOSTS);
+  assert.equal(top.at(-1).hostname, 'h11.example');
+  // the ones that would have ranked: h14 was never going to
+  assert.deepEqual(quiet.map((h) => h.hostname), ['h01.example', 'h03.example']);
+});
+
+test('biggestOf: passes over as many quiet hosts as it takes, and names the biggest of them', () => {
+  // December 2026: 11 of the hosts ranked 5th to 18th by accounts were quiet
+  const hosts = Array.from({ length: 30 }, (_, i) => host(`h${String(i).padStart(2, '0')}.example`, 10000 - i));
+  const quietOnes = new Set(hosts.slice(2, 16).map((h) => h.hostname));
+  const { top, quiet, quietCount } = biggestOf(hosts, (h) => ({ writers: quietOnes.has(h) ? 0 : 500, known: 9000 }));
+  assert.deepEqual(top.map((h) => h.hostname), ['h00.example', 'h01.example', ...hosts.slice(16, 24).map((h) => h.hostname)]);
+  assert.equal(quietCount, 14);
+  assert.deepEqual(quiet.map((h) => h.hostname), hosts.slice(2, 2 + TOP_HOSTS).map((h) => h.hostname));
+  // the two together still hold the ten with the most accounts
+  const ten = [...top, ...quiet].sort((a, b) => b.accounts - a.accounts).slice(0, TOP_HOSTS);
+  assert.deepEqual(ten.map((h) => h.hostname), hosts.slice(0, TOP_HOSTS).map((h) => h.hostname));
+});
+
+test('HostCensus: the biggest hosts go by what the activity saw of them', () => {
+  const activity = { seenOn: (h) => (h === 'tdpl.io' ? { writers: 1, known: 40000 } : { writers: 900, known: 40000 }) };
+  const c = new HostCensus({ activity });
+  c.record([host('a.host.bsky.network', 900000), host('tdpl.io', 19848), host('blacksky.app', 44488)], Date.parse('2026-12-15T02:00:00Z'));
+  const s = c.summary(Date.parse('2026-12-15T02:00:00Z'));
+  assert.deepEqual(s.top, [{ hostname: 'blacksky.app', accounts: 44488 }]);
+  assert.deepEqual(s.quiet, [{ hostname: 'tdpl.io', accounts: 19848, writers: 1 }]);
+  assert.equal(s.quietCount, 1);
+  // still counted everywhere else: it holds those accounts
+  assert.equal(s.accounts.independent, 19848 + 44488);
+  assert.equal(s.independent, 2);
 });
 
 test('summarizeHosts: nobody independent is 0, not NaN', () => {

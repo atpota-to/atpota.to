@@ -33,6 +33,7 @@ log.info('starting', {
 // who's active on each independent PDS host (host-activity.js): every message is looked up in its directory
 const rest = config.supabase ? supabaseRest(config.supabase) : null;
 const hostActivity = rest ? createHostActivity({ upsert: rest.upsert, getAll: rest.getAll, log, file: config.hostDirectoryFile }) : null;
+void hostActivity?.refreshWeek(); // who wrote on each host this past week, before the first census ranks them
 
 const jetstream = createJetstream({ station, log, urls: config.jetstreamUrls, maxReplaySeconds: config.maxReplaySeconds, startCursorUs, observe: hostActivity?.see });
 
@@ -58,13 +59,14 @@ if (config.supabase) {
 // the PDS hosts on the network, from the relay's list of them (hosts.js), kept in Supabase for the trends
 // and, after each census, today's identity changes from the PLC directory's log (plc-watch.js)
 // and who was active on each host (host-activity.js). Tangled's knots aren't hosts (knots.js): the
-// census leaves them out, and asks the hosts that are due what they are once it's written
+// census leaves them out, and asks the hosts that are due what they are once it's written. The
+// biggest hosts leave out the ones hardly anyone on writes anything (hosts.js isQuiet)
 const hostWriter = rest ? createHostWriter({ upsert: rest.upsert, log }) : null;
 const knots = createKnotCheck({ upsert: rest?.upsert ?? null, getAll: rest?.getAll ?? null, log });
 void knots.check([]); // read what it knew, before the first census
 let plcWatch = null;
 const hostWatch = createHostWatch({
-  census: new HostCensus({ knots }),
+  census: new HostCensus({ knots, activity: hostActivity }),
   log,
   relay: config.relayUrl,
   onCensus: async (census) => {

@@ -708,7 +708,14 @@ export function hostsNowOf(x: unknown) {
     const n = isRecord(h) ? count(h.accounts) : null;
     return hostname && n !== null ? [{ hostname, accounts: n }] : [];
   }).slice(0, TOP);
-  const topTen = biggest.slice(0, 10).reduce((n, h) => n + h.accounts, 0);
+  const quiet = list(x.quiet).flatMap((h) => {
+    const hostname = isRecord(h) ? hostnameOf(h.hostname) : null;
+    const n = isRecord(h) ? count(h.accounts) : null;
+    const writers = isRecord(h) ? count(h.writers) : null;
+    return hostname && n !== null && writers !== null ? [{ hostname, accounts: n, writersOnAnAverageDay: writers }] : [];
+  }).slice(0, TOP);
+  // the ten with the most accounts, whoever is on them: the quiet ones hold theirs all the same
+  const topTen = [...biggest, ...quiet].sort((a, b) => b.accounts - a.accounts).slice(0, 10).reduce((n, h) => n + h.accounts, 0);
   return {
     countedAt: measuredAt,
     activeHosts: c.active,
@@ -726,8 +733,13 @@ export function hostsNowOf(x: unknown) {
     // like the diversity index, but by where accounts live: the percent on independent hosts, times the square root of how many hosts' worth they're spread across
     // its level on its own scale (early days below 10, taking root, spreading from 25, well spread from 75, flourishing from 200)
     hostingDiversity: { index: d.index, level: hostingLevel(d.index), accountsOnIndependentHostsPercent: d.share, spreadAcrossHosts: round1(d.spread) },
+    // the independent hosts with the most accounts, less the quiet ones below
     biggestIndependentHosts: biggest,
-    // how concentrated the independent side is: the share of its accounts on its ten biggest hosts
+    // hosts with enough accounts to be among the biggest, left out because fewer than 1 in 1,000 of their accounts wrote anything
+    // on an average day this past week: accounts the relay counts but throttles (so nothing they write reaches anyone), or that
+    // nobody uses. don't call them among the biggest or busiest; they're big on paper
+    ...(quiet.length ? { quietHostsLeftOutOfBiggest: quiet, quietHostsLeftOutInAll: Math.max(count(x.quietCount) ?? 0, quiet.length) } : {}),
+    // how concentrated the independent side is: the share of its accounts on its ten biggest hosts, quiet or not
     ...(biggest.length && accounts.independent > 0 ? { biggestTenHoldPercentOfIndependentAccounts: round1((topTen / accounts.independent) * 100) } : {}),
     ...(statuses ? { relayRollCall: statuses } : {}),
     ...(sizes && sizes.every((n) => n !== null) ? { independentHostsBySize: Object.fromEntries(HOST_SIZES.map((k, i) => [k, sizes[i]])) } : {}),

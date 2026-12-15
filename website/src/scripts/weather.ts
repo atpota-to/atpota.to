@@ -164,7 +164,12 @@ export interface Hosts {
   writing: { bluesky: number; independent: number; minutes: number } | null;
   accounts: { bluesky: number; independent: number };
   diversity: { index: number; share: number; spread: number };
+  /** The biggest independent hosts, less the quiet ones. */
   top: Array<{ hostname: string; accounts: number }>;
+  /** Big enough to be among them, but hardly anyone on them writes anything: left out of `top` (server/atmosphere.ts). */
+  quiet?: Array<{ hostname: string; accounts: number; writers: number }>;
+  /** How many were passed over in all: `quiet` names the biggest of them. */
+  quietCount?: number;
   /** Every listed host by the relay's state for it. */
   statuses?: { active: number; idle: number; offline: number; throttled: number; banned: number; other: number };
   /** Independent hosts by accounts: 0, 1, up to 10, 100, 1,000, 10,000, and more. */
@@ -220,7 +225,7 @@ function clean(r: Reading): Reading {
   }
   const h = r.hosts;
   if (h && nums(h, ['listed', 'active', 'bluesky', 'independent']) && typeof h.measuredAt === 'string' && Number.isFinite(Date.parse(h.measuredAt)) && nums(h.accounts, ['bluesky', 'independent']) && nums(h.diversity, ['index', 'share', 'spread']) && Array.isArray(h.top)) {
-    const { statuses, sizes, sizeAccounts, tlds, knots, ...rest } = h;
+    const { statuses, sizes, sizeAccounts, tlds, knots, quiet, quietCount, ...rest } = h;
     out.hosts = {
       ...rest,
       writing: nums(h.writing, ['bluesky', 'independent', 'minutes']) ? h.writing : null,
@@ -231,6 +236,10 @@ function clean(r: Reading): Reading {
     if (Array.isArray(sizeAccounts) && sizeAccounts.length === 7 && sizeAccounts.every(num)) out.hosts.sizeAccounts = sizeAccounts;
     if (Array.isArray(tlds)) out.hosts.tlds = tlds.filter((t) => nums(t, ['hosts', 'accounts']) && typeof t.tld === 'string' && /^[a-z0-9-]{2,63}$/.test(t.tld)).slice(0, 8);
     if (num(knots)) out.hosts.knots = knots;
+    if (Array.isArray(quiet)) {
+      out.hosts.quiet = quiet.filter((x) => nums(x, ['accounts', 'writers']) && name(x.hostname)).slice(0, 10);
+      if (num(quietCount)) out.hosts.quietCount = Math.max(quietCount, out.hosts.quiet.length);
+    }
   }
   return out;
 }
