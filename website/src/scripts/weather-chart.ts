@@ -145,12 +145,24 @@ export const MIN_PROJECT = 0.1;
  * value as it is and only marks it as so far (a share, or the apps heard, which mostly
  * turn up early on). Too early in a step to guess (MIN_PROJECT), the point has no value,
  * only what's in so far.
+ *
+ * Scaling by the clock assumes the step's activity is spread the way time is, which holds
+ * for the whole network but not for one host, whose people mostly sleep through the same
+ * hours: a European host is quiet early in the UTC day, an American one busy. With a
+ * `prior` (a usual whole step, such as the host's median day of the past week) the
+ * estimate leans on it early in the step and on the step's own pace as it fills up,
+ * weighted by the share gone, and never below what's in so far.
  */
-export function projectLast(points: ChartPoint[], now: number, stepMs: number, opts: { scale?: boolean; heardMs?: number; exponent?: number } = {}): ChartPoint[] {
+export function projectLast(points: ChartPoint[], now: number, stepMs: number, opts: { scale?: boolean; heardMs?: number; exponent?: number; prior?: number | null } = {}): ChartPoint[] {
   const last = points[points.length - 1];
   if (!last || last.v === null || now < last.t || now - last.t >= stepMs) return points;
   const gone = Math.min(1, (opts.heardMs ?? now - last.t) / stepMs);
-  const v = opts.scale === false ? last.v : gone >= MIN_PROJECT ? last.v / gone ** (opts.exponent ?? 1) : null;
+  const prior = opts.prior;
+  let v: number | null;
+  if (opts.scale === false) v = last.v;
+  else if (typeof prior === 'number' && Number.isFinite(prior) && prior >= 0 && gone > 0) {
+    v = Math.max(last.v, gone * (last.v / gone ** (opts.exponent ?? 1)) + (1 - gone) * prior);
+  } else v = gone >= MIN_PROJECT ? last.v / gone ** (opts.exponent ?? 1) : null;
   return [...points.slice(0, -1), { t: last.t, v, soFar: last.v }];
 }
 

@@ -14,6 +14,7 @@
 
 import { PrepareError, type Auth, type Prepared } from './auth';
 import { HANDLE_KEY } from './state';
+import { closeModal, closeOnEscape, openModal } from '../scripts/modal';
 import { focusForTyping } from '../scripts/typing-focus';
 import type { KeyValueStore } from '../poe/storage';
 
@@ -198,12 +199,14 @@ function wire(opts: SignInOptions): SignIn {
     showStep('ask');
   }
 
-  // Engines without showModal/close (old Safari, jsdom) get a plain open attribute.
+  // Engines without showModal/close (old Safari, jsdom) get a plain open attribute. Others
+  // ease it away (modal.ts) and hear "close" once it's gone.
   function close(): void {
     if (!dialog) return;
+    if (typeof dialog.showModal === 'function') return closeModal(dialog);
     if (typeof dialog.close === 'function') dialog.close();
     else dialog.removeAttribute('open');
-    if (typeof dialog.showModal !== 'function') onClosed();
+    onClosed();
   }
 
   /** Esc, the close button or a backdrop click: focus goes back to the button that opened it. */
@@ -225,15 +228,16 @@ function wire(opts: SignInOptions): SignIn {
     if (lede) lede.textContent = text;
     if (!input.value) input.value = local.get(HANDLE_KEY) ?? '';
     opener = doc.activeElement instanceof HTMLElement && doc.activeElement !== doc.body ? doc.activeElement : null;
-    if (!dialog.hasAttribute('open')) {
-      if (typeof dialog.showModal === 'function') dialog.showModal();
-      else dialog.setAttribute('open', '');
-    }
+    // opened again while it eases away: it stays
+    if (typeof dialog.showModal === 'function') openModal(dialog);
+    else if (!dialog.hasAttribute('open')) dialog.setAttribute('open', '');
     focusForTyping(input, win, { select: true });
   }
 
   dialog?.querySelector('[data-blog-signin-close]')?.addEventListener('click', close);
   dialog?.addEventListener('close', onClosed);
+  // Esc eases it away like the close button
+  if (dialog) closeOnEscape(dialog, close);
   dialog?.addEventListener('click', (event) => {
     // A click on the backdrop lands on the <dialog> itself.
     if (event.target === dialog) close();

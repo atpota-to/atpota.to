@@ -372,6 +372,24 @@ describe('trends', () => {
     expect(projectLast(pts, 75_000, 60_000, { exponent: 0.5 })[1]).toEqual({ t: 60_000, v: 60, soFar: 30 });
   });
 
+  it("with a usual step to lean on, the estimate starts from it and moves to the step's own pace as it fills", () => {
+    const pts = [
+      { t: 0, v: 100 },
+      { t: 60_000, v: 30 },
+    ];
+    // a quarter in, on pace for 120 against a usual 200: a quarter of the way from 200 to 120
+    expect(projectLast(pts, 75_000, 60_000, { prior: 200 })[1]).toEqual({ t: 60_000, v: 180, soFar: 30 });
+    // three quarters in, mostly its own pace: 40 so far is on pace for about 53
+    expect(projectLast([pts[0]!, { t: 60_000, v: 40 }], 105_000, 60_000, { prior: 200 })[1]!.v).toBeCloseTo(0.75 * (40 / 0.75) + 0.25 * 200);
+    // too early to say from the clock alone still has an estimate: about the usual step
+    expect(projectLast(pts, 61_000, 60_000, { prior: 200 })[1]!.v).toBeCloseTo((1 / 60) * 30 * 60 + (59 / 60) * 200);
+    // never below what's in so far, however quiet a step usually is
+    expect(projectLast(pts, 75_000, 60_000, { prior: 0, exponent: 0 })[1]).toEqual({ t: 60_000, v: 30, soFar: 30 });
+    // no usual step, or a broken one: by the clock, as before
+    expect(projectLast(pts, 63_000, 60_000, { prior: null })[1]).toEqual({ t: 60_000, v: null, soFar: 30 });
+    expect(projectLast(pts, 75_000, 60_000, { prior: Number.NaN })[1]).toEqual({ t: 60_000, v: 120, soFar: 30 });
+  });
+
   it("the header's line goes out dashed to an estimate, and solid when there's none", () => {
     const host = document.createElement('div');
     renderSparkline(host, [10, 20, 30], undefined, true);
