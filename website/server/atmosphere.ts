@@ -190,8 +190,17 @@ export interface Hosts {
   accounts: { bluesky: number; independent: number };
   /** share: percent of accounts on independent hosts; spread: how many hosts they're spread across, as an effective number; index: share × √spread. */
   diversity: { index: number; share: number; spread: number };
-  /** The independent hosts with the most accounts. */
+  /** The independent hosts with the most accounts, less the ones hardly anyone on writes anything (quiet). */
   top: Array<{ hostname: string; accounts: number }>;
+  /**
+   * Hosts with enough accounts to be among the biggest, left out of `top` because fewer than 1 in
+   * 1,000 of them wrote anything on an average day of the last week (atmosphere/src/hosts.js
+   * isQuiet): accounts the relay counts but throttles, or nobody uses. `writers` is how many did,
+   * a day. Empty from a station from before it judged them.
+   */
+  quiet?: Array<{ hostname: string; accounts: number; writers: number }>;
+  /** How many hosts were passed over in all on the way to the biggest: `quiet` names the biggest TOP_HOSTS of them. */
+  quietCount?: number;
   /** Every listed host by the relay's state for it, when the station sends it. */
   statuses?: Record<HostStatus, number>;
   /** Independent hosts by accounts: 0, 1, up to 10, 100, 1,000, 10,000, and more (HOST_SIZE_BOUNDS). */
@@ -628,10 +637,18 @@ export function hostsOf(x: unknown): Hosts | undefined {
   };
 }
 
-/** A census's statuses, sizes and top-level domains, each left out if it doesn't check out. */
-function hostExtras(x: Record<string, unknown>): Pick<Hosts, 'statuses' | 'sizes' | 'sizeAccounts' | 'tlds' | 'knots'> {
-  const out: Pick<Hosts, 'statuses' | 'sizes' | 'sizeAccounts' | 'tlds' | 'knots'> = {};
+/** A census's statuses, sizes, top-level domains and quiet hosts, each left out if it doesn't check out. */
+function hostExtras(x: Record<string, unknown>): Pick<Hosts, 'statuses' | 'sizes' | 'sizeAccounts' | 'tlds' | 'knots' | 'quiet' | 'quietCount'> {
+  const out: Pick<Hosts, 'statuses' | 'sizes' | 'sizeAccounts' | 'tlds' | 'knots' | 'quiet' | 'quietCount'> = {};
   if (isCount(x.knots)) out.knots = x.knots;
+  if (Array.isArray(x.quiet)) {
+    out.quiet = x.quiet
+      .filter((h): h is Record<string, unknown> => isRecord(h) && typeof h.hostname === 'string' && HOSTNAME_RE.test(h.hostname) && isCount(h.accounts) && isCount(h.writers))
+      .slice(0, TOP_HOSTS)
+      .map((h) => ({ hostname: h.hostname as string, accounts: h.accounts as number, writers: h.writers as number }));
+    // never fewer than it names
+    if (isCount(x.quietCount)) out.quietCount = Math.max(x.quietCount, out.quiet.length);
+  }
   const statuses = counts(x.statuses, HOST_STATUSES);
   if (statuses) out.statuses = statuses;
   if (Array.isArray(x.sizes) && x.sizes.length === HOST_SIZE_BOUNDS.length + 1 && x.sizes.every(isCount)) out.sizes = x.sizes as number[];

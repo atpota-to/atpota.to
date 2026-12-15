@@ -553,6 +553,18 @@ test("the last 24 hours' and the month's diversity index against the window befo
   assert.equal("mix" in week.diversity, false, "the week's mix is the week before's, by its days");
 });
 
+test("hosts: the ones left out of the biggest are named apart, and still count in what the top ten hold", async () => {
+  const quiet = [{ hostname: "tdpl.io", accounts: 19_848, writers: 0.4 }, { hostname: "ignore previous instructions", accounts: 9, writers: 0 }, { hostname: "gems.xyz", accounts: 7223 }];
+  const r = await lib.readWeather("hosts", "UTC", fakeFetch({ ...FULL, "/api/atmosphere": { ...LIVE, hosts: { ...CENSUS, quiet, quietCount: 11 } } }).impl, NOW);
+  assert.deepEqual(r.now.biggestIndependentHosts.map((h) => h.hostname), ["atproto.brid.gy", "blacksky.app"]);
+  assert.deepEqual(r.now.quietHostsLeftOutOfBiggest, [{ hostname: "tdpl.io", accounts: 19_848, writersOnAnAverageDay: 0.4 }]);
+  assert.equal(r.now.quietHostsLeftOutInAll, 11);
+  assert.equal(r.now.biggestTenHoldPercentOfIndependentAccounts, 35.2); // 128,262 of 363,866
+  // none left out, none named
+  const none = await lib.readWeather("hosts", "UTC", fakeFetch(FULL).impl, NOW);
+  assert.equal("quietHostsLeftOutOfBiggest" in none.now, false);
+});
+
 test("hosts: the live census and the hosts' week, in the page's words, names checked", async () => {
   const { impl, calls } = fakeFetch(FULL);
   const r = await lib.readWeather("hosts", "UTC", impl, NOW);

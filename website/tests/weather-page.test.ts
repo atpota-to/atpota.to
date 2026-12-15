@@ -27,6 +27,7 @@ import {
   levelOf,
   ratesOf,
   renderHosts,
+  quietWords,
   hostsAge,
   hostsShare,
   renderReport,
@@ -142,6 +143,31 @@ describe('the atmosphere weather report', () => {
     expect([...report.querySelectorAll('[data-h-top] .weather-bars__label')].map((el) => el.textContent)).toEqual(['blacksky.app', 'eurosky.social']);
     renderHosts(report, { ...hosts, writing: null });
     expect(report.querySelector<HTMLElement>('[data-h-writing-wrap]')!.hidden).toBe(true);
+    // no hosts left out, nothing said
+    expect(report.querySelector<HTMLElement>('[data-h-quiet]')!.hidden).toBe(true);
+  });
+
+  it('names the hosts left out of the biggest, and why', () => {
+    const report = document.querySelector<HTMLElement>('[data-weather-report]')!;
+    const hosts = {
+      measuredAt: '2026-12-15T02:00:00.000Z', listed: 7000, active: 2400, bluesky: 90, independent: 2310, writing: null,
+      accounts: { bluesky: 24000000, independent: 480000 }, diversity: { index: 9, share: 1.96, spread: 21 },
+      top: [{ hostname: 'atproto.brid.gy', accounts: 71636 }, { hostname: 'blacksky.app', accounts: 44488 }],
+      quiet: [{ hostname: 'tdpl.io', accounts: 19848, writers: 0.4 }, { hostname: 'goodmkt.id', accounts: 19332, writers: 0 }],
+    };
+    renderHosts(report, hosts, Date.parse('2026-12-15T02:05:00.000Z'));
+    expect([...report.querySelectorAll('[data-h-top] .weather-bars__label')].map((el) => el.textContent)).toEqual(['atproto.brid.gy', 'blacksky.app']);
+    const note = report.querySelector<HTMLElement>('[data-h-quiet]')!;
+    expect(note.hidden).toBe(false);
+    expect(note.textContent).toBe('left out: tdpl.io (19.8k) and goodmkt.id (19.3k). they hold plenty of accounts, but on an average day this past week fewer than 1 in 1,000 of them wrote anything the network saw.');
+    expect(quietWords({ ...hosts, quiet: [hosts.quiet[0]!] })).toBe('left out: tdpl.io (19.8k). it holds plenty of accounts, but on an average day this past week fewer than 1 in 1,000 of them wrote anything the network saw.');
+    // more passed over than the station names: how many
+    expect(quietWords({ ...hosts, quiet: [...hosts.quiet, { hostname: 'pds.si46.world', accounts: 10891, writers: 0.7 }], quietCount: 11 })).toMatch(/^left out: tdpl\.io \(19\.8k\), goodmkt\.id \(19\.3k\), pds\.si46\.world \(10\.9k\) and 8 smaller hosts\. they hold/);
+    // by name only the ones that would have been among the ten with the most accounts
+    const nine = Array.from({ length: 9 }, (_, i) => ({ hostname: `big${i}.example`, accounts: 50000 - i }));
+    expect(quietWords({ ...hosts, top: nine, quiet: [{ hostname: 'tdpl.io', accounts: 19848, writers: 0.4 }, { hostname: 'gems.xyz', accounts: 7223, writers: 0.3 }], quietCount: 2 })).toMatch(/^left out: tdpl\.io \(19\.8k\) and 1 smaller host\. they hold/);
+    renderHosts(report, { ...hosts, quiet: [] });
+    expect(note.hidden).toBe(true);
   });
 
   it('says where accounts live in words', () => {

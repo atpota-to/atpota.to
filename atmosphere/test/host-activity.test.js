@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ActivityDay, ALL_INDEPENDENT, createHostActivity, didKey, HostDirectory, hostsToRead, readDirectory, readHostAccounts } from '../src/host-activity.js';
+import { ActivityDay, ALL_INDEPENDENT, createHostActivity, didKey, HostDirectory, hostsToRead, readDirectory, readHostAccounts, readWeek, WEEK_MIN_DAYS } from '../src/host-activity.js';
 import { registerOf } from '../src/hll.js';
 import { toBytea } from '../src/rollup.js';
 
@@ -234,4 +234,76 @@ test('keeps what a backfill wrote for today between two writes of its own', asyn
   const all = db.find((r) => r.hostname === ALL_INDEPENDENT);
   assert.equal(all.dids, 2, 'the station\'s next write kept the morning');
   assert.ok(db.some((r) => r.hostname === 'blacksky.app'));
+});
+
+test('the directory counts its accounts by host', () => {
+  const d = new HostDirectory();
+  d.place('did:plc:a', 'tdpl.io');
+  d.place('did:plc:b', 'tdpl.io');
+  d.place('did:plc:c', 'blacksky.app');
+  d.place('did:plc:c', null);
+  assert.deepEqual([...d.countByHost()], [['tdpl.io', 2], ['blacksky.app', 0]]);
+});
+
+/** atmosphere_host_active_day rows, counts only, as readWeek asks for them. */
+const weekRows = (days, byHost) => days.flatMap((day) => [{ day, hostname: ALL_INDEPENDENT, dids: 1000 }, ...Object.entries(byHost).flatMap(([hostname, dids]) => (dids ? [{ day, hostname, dids }] : []))]);
+
+test('readWeek: each host\'s writers on an average day, over the whole days before today', async () => {
+  const asked = [];
+  const days = ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11'];
+  const rows = [...weekRows(days, { 'blacksky.app': 2000 }), { day: '2026-12-10', hostname: 'tdpl.io', dids: 2 }, { day: '2026-12-11', hostname: 'odd.example', dids: -1 }, null];
+  const week = await readWeek(async (q) => (asked.push(q), rows), Date.parse('2026-12-15T02:00:00Z'));
+  assert.equal(asked[0], 'atmosphere_host_active_day?select=day,hostname,dids&day=gte.2026-12-08&day=lt.2026-12-15&order=day,hostname');
+  // over the four days counted, not seven: the station wasn't counting the rest
+  assert.equal(week.get('blacksky.app'), 2000);
+  assert.equal(week.get('tdpl.io'), 0.5);
+  assert.equal(week.has('odd.example'), false);
+});
+
+test('readWeek: too few days counted to go on is nothing', async () => {
+  const days = Array.from({ length: WEEK_MIN_DAYS - 1 }, (_, i) => `2026-12-1${i}`);
+  assert.equal(await readWeek(async () => weekRows(days, { 'blacksky.app': 2000 }), Date.parse('2026-12-15T02:00:00Z')), null);
+  // a day with a row for everyone but nobody in it is a day the station wasn't hearing anything
+  const empty = ['2026-12-12', '2026-12-13', '2026-12-14'].map((day) => ({ day, hostname: ALL_INDEPENDENT, dids: 0 }));
+  assert.equal(await readWeek(async () => empty, Date.parse('2026-12-15T02:00:00Z')), null);
+});
+
+test('seenOn: a host\'s writers this past week and the accounts the directory knows, read once a day', async () => {
+  const d = new HostDirectory();
+  for (let i = 0; i < 5; i++) d.place(`did:plc:t${i}`, 'tdpl.io');
+  d.place('did:plc:b', 'blacksky.app');
+  d.readAt = NOON - 3600_000;
+  let t = Date.parse('2026-12-15T02:00:00Z');
+  const asked = [];
+  let fail = false;
+  const a = createHostActivity({
+    upsert: async () => {},
+    getAll: async (q) => {
+      asked.push(q);
+      if (fail) throw new Error('supabase is down');
+      return q.includes('select=day,hostname,dids') ? weekRows(['2026-12-12', '2026-12-13', '2026-12-14'], { 'blacksky.app': 300, 'tdpl.io': 0 }) : [];
+    },
+    file: null,
+    now: () => t,
+    read: async () => d,
+  });
+  assert.equal(a.seenOn('tdpl.io'), null, 'nothing to go on before the week is read');
+  await Promise.all([a.refreshWeek(), a.refreshWeek()]);
+  assert.equal(asked.filter((q) => q.includes('dids&day')).length, 1, 'two asks at once read it once');
+  // read from a directory loaded from file in a real station; here the census reads it
+  await a.onCensus([]);
+  assert.deepEqual(a.seenOn('tdpl.io'), { writers: 0, known: 5 });
+  assert.deepEqual(a.seenOn('blacksky.app'), { writers: 300, known: 1 });
+  assert.deepEqual(a.seenOn('nobody.example'), { writers: 0, known: 0 });
+  // the same day: not read again
+  await a.onCensus([]);
+  assert.equal(asked.filter((q) => q.includes('dids&day')).length, 1);
+  // the next day it is, and a failed read keeps the last week until a census gets through
+  t += 86_400_000;
+  fail = true;
+  await a.refreshWeek();
+  assert.deepEqual(a.seenOn('blacksky.app'), { writers: 300, known: 1 });
+  fail = false;
+  await a.refreshWeek();
+  assert.equal(asked.filter((q) => q.includes('dids&day')).length, 3);
 });

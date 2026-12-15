@@ -674,17 +674,51 @@ export function renderHosts(report: HTMLElement, h: Hosts | undefined, now = Dat
   roll(tile, '[data-h-share]', hostsShare(h));
   const list = $(tile, '[data-h-top]');
   if (list) renderBars(list, h.top.slice(0, LIST_TOP).map((x) => ({ label: x.hostname, perSecond: x.accounts, count: x.accounts, value: compactCount(x.accounts) })), undefined);
+  const quiet = $(tile, '[data-h-quiet]');
+  if (quiet) {
+    const words = quietWords(h);
+    quiet.hidden = !words;
+    quiet.textContent = words;
+  }
   renderHostCensus(report, h);
+}
+
+/**
+ * The hosts left out of the biggest, in words, or '' with none: big enough to rank, but
+ * hardly anyone on them writes anything the network sees (server/atmosphere.ts Hosts.quiet).
+ * By name, the ones that would have been among the ten with the most accounts; the rest, how many.
+ */
+export function quietWords(h: Hosts): string {
+  const quiet = h.quiet ?? [];
+  if (!quiet.length) return '';
+  const ten = new Set(biggestByAccounts(h).map((x) => x.hostname));
+  // always at least one: the first host passed over comes before the list is full
+  const named = quiet.filter((x) => ten.has(x.hostname));
+  const shown = named.length ? named : quiet.slice(0, 1);
+  const rest = Math.max(h.quietCount ?? quiet.length, quiet.length) - shown.length;
+  const parts = [...shown.map((x) => `${x.hostname} (${compactCount(x.accounts)})`), ...(rest > 0 ? [`${formatCount(rest)} smaller ${rest === 1 ? 'host' : 'hosts'}`] : [])];
+  const listed = parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)!}`;
+  const one = shown.length + rest === 1;
+  return `left out: ${listed}. ${one ? 'it holds' : 'they hold'} plenty of accounts, but on an average day this past week fewer than 1 in 1,000 of them wrote anything the network saw.`;
+}
+
+/** The TOP_HOSTS independent hosts with the most accounts, whoever's on them: the biggest and the quiet ones left out of them. */
+export function biggestByAccounts(h: Hosts): Array<{ hostname: string; accounts: number }> {
+  return [...h.top, ...(h.quiet ?? [])].sort((a, b) => b.accounts - a.accounts).slice(0, 10);
 }
 
 /** The size buckets' names, smallest first (server/atmosphere.ts HOST_SIZE_BOUNDS: 0, 1, ≤10, ≤100, ≤1,000, ≤10,000, more). */
 export const HOST_SIZE_NAMES = ['empty', 'just one person', 'a household (2 to 10)', 'a village (11 to 100)', 'a town (101 to 1,000)', 'a city (1,001 to 10,000)', 'a metropolis (10,000+)'] as const;
 const STATUS_NAMES: Record<string, string> = { active: 'online', idle: 'idle', offline: 'offline', throttled: 'throttled', banned: 'banned', other: 'something else' };
 
-/** The ten biggest independent hosts' share of the accounts on independent hosts (null without any). */
+/**
+ * The ten biggest independent hosts' share of the accounts on independent hosts (null without
+ * any). By accounts alone: the quiet ones left out of the list hold their accounts all the same.
+ */
 export function topTenShare(h: Hosts): number | null {
-  if (h.accounts.independent <= 0 || h.top.length === 0) return null;
-  return (h.top.slice(0, 10).reduce((t, x) => t + x.accounts, 0) / h.accounts.independent) * 100;
+  const ten = biggestByAccounts(h);
+  if (h.accounts.independent <= 0 || ten.length === 0) return null;
+  return (ten.reduce((t, x) => t + x.accounts, 0) / h.accounts.independent) * 100;
 }
 
 /**
@@ -714,7 +748,7 @@ export function renderHostCensus(report: HTMLElement, h: Hosts): void {
     }
     setText(report, '[data-p-size-note]', by ? "the accounts on independent hosts, by how big a host they live on. bluesky's own hosts hold hundreds of thousands each." : "independent hosts by how many accounts live on them. bluesky's own hosts hold hundreds of thousands each.");
     const top = topTenShare(h);
-    const ten = Math.min(10, h.top.length);
+    const ten = biggestByAccounts(h).length;
     setText(report, '[data-p-top10]', top === null ? '' : `the ${ten} biggest independent hosts hold ${formatIndex(top)}% of the accounts on independent hosts; the other ${formatCount(Math.max(0, h.independent - ten))} share the rest.`);
     const solo = h.sizes[1] ?? 0;
     setText(report, '[data-p-solo]', `${formatCount(solo)} independent host${solo === 1 ? ' holds' : 's hold'} just one account: someone running their own.`);
@@ -786,6 +820,7 @@ export const EXPLAINERS: Record<string, Pick<PoeExplanation, 'question' | 'answe
       '- online hosts are the ones the relay is happily listening to right now (the relay calls them active)',
       "- wrote lately means a host sent the relay anything since i last looked, within the hour",
       "- the accounts next to each host are every account it holds, active or not: the relay's count. quiet and deactivated accounts count too, so it's how big a host is, not how busy",
+      "- the biggest hosts leave out any where fewer than 1 in 1,000 of their accounts wrote anything on an average day this past week. some hosts hold tens of thousands of accounts the relay counts but throttles, so nothing they write reaches anyone, and some hold accounts nobody uses any more. they're named under the list instead",
       "- tangled's knots don't count. they're git servers the relay lists alongside the hosts, and their \"accounts\" are git repositories, not people. i ask each host what it is once a week",
       "- liveliest counts the accounts on each host that actually wrote something that day. i keep a list of which independent host each account lives on (from each host's own list, kept up to date from the plc directory), so i can tell where everyone writing lives without keeping who they are",
       "- growing fastest counts people arriving: signing up, or moving their account in, from the plc directory. not the relay's count, which also goes up when a script makes thousands of accounts at once, or when a git server makes an identity for each of its repositories",

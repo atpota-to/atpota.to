@@ -177,7 +177,10 @@ left.
   minute, this is where accounts *live*, and mixing them would break the index's history
   and Poe's copy of its levels. `atproto.brid.gy` (Bridgy Fed's bridged accounts) is the
   biggest independent host and counts like any other.
-- `top`: the 10 independent hosts with the most accounts.
+- `top`: the 10 independent hosts with the most accounts, less the quiet ones (below).
+- `quiet`: the biggest 10 of the hosts passed over on the way, with `writers`, how many of
+  their accounts wrote on an average day this past week, and `quietCount`, how many were
+  passed over in all. `top` and `quiet` together always hold the 10 with the most accounts.
 
 A census reading also has every listed host by the relay's state for it (`statuses`),
 the independent hosts by size (`sizes`: how many hold 0, 1, up to 10, 100, 1,000, 10,000
@@ -228,6 +231,27 @@ nobody moves back. It's as good as the directory, which is read from the hosts o
 and kept up from this log while the station runs, but only saved at each read: after a
 restart it can miss an account that arrived on an independent host since then and went back.
 The writes of the moves fail on their own, so a missing table never holds up the day's row.
+
+### Big on paper: quiet hosts aren't among the biggest
+
+The relay's account count is every account a host holds, including ones it throttles and
+never passes on. In December 2026 four of the ten independent hosts with the most accounts
+were hollow: tdpl.io (about 20,000, a bridge mirroring Lemmy and other threadiverse
+accounts), goodmkt.id and pds.1095.me were being written to, but the relay reported their
+accounts as `throttled`, so none of it reached Jetstream, and pds.si46.world's accounts
+simply weren't writing. On each, 0 to 2 accounts a day were seen writing.
+
+So `top` leaves out any host where fewer than 1 in 1,000 of its accounts wrote anything on
+an average day of the last week (`isQuiet` in [`src/hosts.js`](src/hosts.js)). Busy hosts
+are far above that: eurosky.social about 1 in 5, pds.wsocial.network 1 in 70,
+certified.one 1 in 500. Once a day the station reads the last 7 whole days of
+`atmosphere_host_active_day` back ("Who's active on each host", below), averaged over the
+days it was counting (a day with nobody at all in the `*` row wasn't counted), and judges
+a host against the accounts its directory knows on it. A host it knows fewer than a tenth
+of the accounts of isn't judged: nobody seen writing there may only mean its list couldn't
+be read. With fewer than 3 days counted, or without Supabase, nobody's judged and `top` goes
+by accounts alone. Quiet hosts still count everywhere else: the accounts, the hosting
+diversity, the sizes.
 
 ### Tangled's knots aren't hosts
 

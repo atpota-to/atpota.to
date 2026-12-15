@@ -453,6 +453,17 @@ describe('reading the weather station', () => {
     expect(extras.statuses).toEqual({ active: 1888, idle: 310, offline: 4174, throttled: 0, banned: 70, other: 0 });
     expect(extras.sizes).toEqual([8, 764, 737, 204, 58, 18, 9]);
     expect(extras.tlds).toEqual([{ tld: 'com', hosts: 257, accounts: 7455 }]);
+    // the hosts left out of the biggest, names and numbers checked
+    const quiet = fromStation({
+      ...STATION,
+      hosts: { ...hosts, quiet: [{ hostname: 'tdpl.io', accounts: 19848, writers: 0.4 }, { hostname: '<b>x</b>.com', accounts: 9, writers: 0 }, { hostname: 'gems.xyz', accounts: 7223 }, 'tdpl.io'], quietCount: 11 },
+    })!.hosts!;
+    expect(quiet.quiet).toEqual([{ hostname: 'tdpl.io', accounts: 19848, writers: 0.4 }]);
+    expect(quiet.quietCount).toBe(11);
+    // never fewer than it names, and nothing without the names
+    expect(fromStation({ ...STATION, hosts: { ...hosts, quiet: [{ hostname: 'tdpl.io', accounts: 19848, writers: 0.4 }], quietCount: 0 } })!.hosts!.quietCount).toBe(1);
+    expect(fromStation({ ...STATION, hosts: { ...hosts, quietCount: 3 } })!.hosts!.quietCount).toBeUndefined();
+    expect(extras.quiet).toBeUndefined();
     const off = fromStation({ ...STATION, hosts: { ...hosts, statuses: { active: 'many' }, sizes: [1, 2] } })!.hosts!;
     expect(off.statuses).toBeUndefined();
     expect(off.sizes).toBeUndefined();
