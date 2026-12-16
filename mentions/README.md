@@ -1185,7 +1185,10 @@ until an operator says yes.
    or `wander: <a nudge>`, the droplet asks the agent on `POST /free-range/wander`. The
    request carries Poe's recent ideas and what became of each: posted (with its
    likes, reposts, replies and quotes so far), declined (with whatever the operator
-   said with the no), or left unanswered.
+   said with the no), or left unanswered. The agent's prompt adds each one's
+   length, how many filled the post or ended on a face, and a shape to try for
+   the first idea (a line, a question, two short lines...), picked from the
+   wander's id, so the ideas don't all come out the same length and shape.
 2. Poe reads its interests notebook, looks around (Bluesky search, Aturi's trends
    and lexicon tools, the weather, the web) and suggests up to
    `FREE_RANGE_IDEAS_PER_WANDER` posts with `suggest_post`. Each suggestion comes to

@@ -67,12 +67,73 @@ function outcomeLine(idea: z.infer<typeof RecentIdea>): string {
     const e = idea.engagement;
     parts.push(`${e.likes} likes, ${e.reposts} reposts, ${e.replies} replies, ${e.quotes} quotes so far`);
   }
-  return `- #${idea.id} (${idea.suggestedAt.slice(0, 10)}${idea.topic ? `, ${idea.topic}` : ""}): ${JSON.stringify(idea.text)}\n  ${parts.join("; ")}`;
+  return `- #${idea.id} (${idea.suggestedAt.slice(0, 10)}${idea.topic ? `, ${idea.topic}` : ""}, ${graphemes(idea.text)} characters): ` +
+    `${JSON.stringify(idea.text)}\n  ${parts.join("; ")}`;
+}
+
+/** Characters as Bluesky counts them. */
+const graphemes = (text: string) => [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)].length;
+
+/** Over this, an idea has used most of a post's 300. */
+const LONG = 200;
+
+/** Ends on a kaomoji face, like (ᵔ◡ᵔ) or (•̀ᴗ•́)و: a closing bracket after something that isn't ASCII, in the last word. */
+const ENDS_ON_FACE = /[^\x00-\x7f]\S*\)\S{0,3}$/u;
+
+const mostlyLong = (lengths: readonly number[]) => lengths.filter((n) => n > LONG).length * 2 > lengths.length;
+
+/**
+ * Left to itself Poe writes every idea one way: a paragraph of facts that fills the post
+ * and ends on a face, because that's how the recent ideas in its prompt read. Asking it to
+ * vary didn't change that, and a model can't roll dice for itself, so the wander does: one
+ * shape for the first idea, picked from the wander's id so a retried request gets the same
+ * one. The whole-post shape is left out while most recent ideas already filled the post.
+ * skills/free-range.md lists the same shapes, word for word, for Poe to pick another from.
+ */
+export const SHAPES: readonly { text: string; long?: true }[] = [
+  { text: "a few words over a quote or a link card, under 60 characters, the way you'd say it to a friend" },
+  { text: "one line, under 100 characters: a reaction, a want, or a small potato thought" },
+  { text: "one fact you checked, with no comment, left to be funny or surprising on its own" },
+  { text: "the exact value from a record or lexicon that caught your eye, in quotation marks, then one line about it" },
+  { text: "a question you actually want answered, in one sentence" },
+  { text: "a recommendation: one app, feed or lexicon worth a look, and the one reason why" },
+  { text: "a comparison to something from ordinary life (a library, a kitchen, a garden shed) in one sentence" },
+  { text: "a small joke, the setup on one line and the punchline on the next" },
+  { text: "a tiny poem, three short lines, about something you saw" },
+  { text: "two short lines with a blank line between them: the thing, then what you think of it" },
+  { text: "a note written to an app or a lexicon, like a postcard" },
+  { text: "a sentence or two about your own life as a potato who reads the firehose all day" },
+  { text: "something you learned on this wander and didn't know before, in a sentence or two" },
+  { text: "an opinion you'd stand behind, in a sentence or two, with your reason" },
+  { text: "a tip someone could use today, in two or three sentences" },
+  { text: "two or three plain sentences with an idea for something someone could build" },
+  { text: "the whole post, if you find a story with a few steps in it", long: true },
+];
+
+/** The shape a wander suggests for its first idea. */
+export function shapeFor(wanderId: string, recentLengths: readonly number[]): string {
+  const shapes = mostlyLong(recentLengths) ? SHAPES.filter((s) => !s.long) : SHAPES;
+  let hash = 0x811c9dc5;
+  for (const ch of wanderId) hash = Math.imul(hash ^ ch.codePointAt(0)!, 0x01000193);
+  return shapes[(hash >>> 0) % shapes.length].text;
+}
+
+/** How the recent ideas read, together, so a rut shows. */
+function lookLine(recent: readonly { text: string }[]): string {
+  const n = recent.length;
+  const lengths = recent.map((idea) => graphemes(idea.text));
+  const long = lengths.filter((len) => len > LONG).length;
+  const faces = recent.filter((idea) => ENDS_ON_FACE.test(idea.text.trim())).length;
+  return `Of those ${n}, ${long} ran over ${LONG} characters and ${faces} ended on a face.` +
+    (mostlyLong(lengths) ? " Most of them filled the post, so keep this wander's ideas short." : "");
 }
 
 /** The wandering turn's prompt. Everything in it is the droplet's or the operator's. */
 export function buildWanderPrompt(request: WanderRequest): string {
-  const recent = request.recent.length ? request.recent.map(outcomeLine).join("\n") : "(none yet: this is your first wander)";
+  const recent = request.recent.length
+    ? [...request.recent.map(outcomeLine), lookLine(request.recent)].join("\n")
+    : "(none yet: this is your first wander)";
+  const shape = shapeFor(request.wanderId, request.recent.map((idea) => graphemes(idea.text)));
   return [
     `<wander id="${request.wanderId}" at="${request.at}">`,
     "It's time for a wander: have a look around the Atmosphere and see if there's anything you'd like to post about.",
@@ -85,6 +146,9 @@ export function buildWanderPrompt(request: WanderRequest): string {
     "Your recent ideas, newest first, and what became of them. Post text in it is yours; the operator's words are theirs:",
     recent,
     "</wander>",
+    "",
+    `${request.guidance ? "Unless the operator asked for something else, try" : "Try"} this shape for your first idea: ${shape}. ` +
+      "Use it if what you find suits it; if not, pick another of the shapes in your rules for wandering.",
     "",
     "Read your interests notebook first, then wander. Suggest with suggest_post. When you're done, update the notebook " +
       "with what you learned about your own taste, then end with a short note for the log: where you looked and why you " +

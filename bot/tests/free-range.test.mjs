@@ -61,11 +61,52 @@ test("the prompt says how many ideas, what is waiting, and what became of the re
   assert.match(prompt, /^<wander id="fr-2026-12-04T15" at="2026-12-04T15:00:10Z">/);
   assert.match(prompt, /up to 2 posts, or none/);
   assert.match(prompt, /1 of your earlier ideas is still waiting/);
-  assert.match(prompt, /#3 \(2026-12-03, timeline\): "a quote about lexicons"\n  the operator said no; they said: "felt like a dunk"/);
-  assert.match(prompt, /#2 \(2026-12-03\): "the garden loves a storm"\n  the operator said yes and it was posted; 7 likes, 1 reposts, 2 replies, 0 quotes so far/);
+  assert.match(prompt, /#3 \(2026-12-03, timeline, 22 characters\): "a quote about lexicons"\n  the operator said no; they said: "felt like a dunk"/);
+  assert.match(prompt, /#2 \(2026-12-03, 24 characters\): "the garden loves a storm"\n  the operator said yes and it was posted; 7 likes, 1 reposts, 2 replies, 0 quotes so far/);
+  assert.match(prompt, /Of those 2, 0 ran over 200 characters and 0 ended on a face\.\n<\/wander>/);
+  assert.match(prompt, /<\/wander>\n\nTry this shape for your first idea: [^\n]+\. Use it if what you find suits it/);
   assert.doesNotMatch(prompt, /asked for this wander/);
   assert.match(lib.buildWanderPrompt({ ...request, guidance: "look at games" }), /The operator asked for this wander, and said:\nlook at games/);
   assert.match(lib.buildWanderPrompt({ ...request, recent: [] }), /first wander/);
+});
+
+// The rut free range fell into: one paragraph of facts that fills the post and ends on a face.
+const rut = (id) => ({ id, text: "a cad model in a repo: in solidcraft, the design record only points at its newest revision, and " +
+  "each revision holds the model as a gzipped blob plus a webp preview, linked to the one before. the first save " +
+  "was 524 bytes. version history anyone can walk (ﾉ◕ヮ◕)ﾉ", outcome: "posted", suggestedAt: "2026-12-09T22:40:00Z" });
+
+test("the prompt shows when recent ideas all fill the post and end on a face", () => {
+  const prompt = lib.buildWanderPrompt({ ...request, recent: [rut(9), rut(8), { ...rut(7), text: "tiny (˶ᵔ ᵕ ᵔ˶)" }] });
+  assert.match(prompt, /#9 \(2026-12-09, 260 characters\)/);
+  assert.match(prompt, /Of those 3, 2 ran over 200 characters and 3 ended on a face\. Most of them filled the post, so keep this wander's ideas short\./);
+  assert.doesNotMatch(lib.buildWanderPrompt({ ...request, recent: [rut(9), { ...rut(8), text: "a thought (at proto)" }] }),
+    /Most of them filled the post/, "half isn't most");
+  assert.match(lib.buildWanderPrompt({ ...request, guidance: "something long about games" }),
+    /Unless the operator asked for something else, try this shape for your first idea:/);
+});
+
+test("a wander's shape is the same on a retry, spreads over every shape, and isn't the long one in a rut", () => {
+  const ids = Array.from({ length: 365 }, (_, d) => new Date(Date.UTC(2026, 0, 1 + d)).toISOString().slice(0, 10))
+    .flatMap((day) => [1, 2, 3].map((w) => `fr-${day}-w${w}`));
+  assert.equal(lib.shapeFor(ids[0], []), lib.shapeFor(ids[0], []));
+  const counts = new Map();
+  for (const id of ids) counts.set(lib.shapeFor(id, []), (counts.get(lib.shapeFor(id, [])) ?? 0) + 1);
+  assert.equal(counts.size, lib.SHAPES.length, "every shape comes up across a year of wanders");
+  const fair = ids.length / lib.SHAPES.length;
+  for (const [shape, n] of counts) assert.ok(n > fair / 2 && n < fair * 2, `${shape}: ${n} of ${ids.length}`);
+  const long = lib.SHAPES.find((s) => s.long).text;
+  const inRut = ids.map((id) => lib.shapeFor(id, [244, 271, 90]));
+  assert.ok(!inRut.includes(long), "no whole-post shape while most recent ideas filled the post");
+  assert.equal(new Set(inRut).size, lib.SHAPES.length - 1);
+});
+
+test("the skill lists every shape a wander can suggest, word for word", () => {
+  const skill = readFileSync(new URL("../agent/skills/free-range.md", import.meta.url), "utf8");
+  const list = /Some shapes, short to long:\n\n((?:[-\s][^\n]*\n)+)\n/.exec(skill)?.[1];
+  assert.ok(list);
+  const listed = list.split(/^- /m).slice(1).map((item) => item.replaceAll(/\s+/g, " ").trim());
+  assert.deepEqual(listed, lib.SHAPES.map((s) => s.text));
+  assert.equal(new Set(listed).size, listed.length);
 });
 
 test("suggests for the wander the droplet started, on the callback URL", async () => {
