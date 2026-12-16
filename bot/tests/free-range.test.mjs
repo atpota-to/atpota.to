@@ -85,16 +85,28 @@ test("the prompt shows when recent ideas all fill the post and end on a face", (
     /Unless the operator asked for something else, try this shape for your first idea:/);
 });
 
-test("a wander's shape is the same on a retry, varies from wander to wander, and isn't the long one in a rut", () => {
-  const ids = Array.from({ length: 30 }, (_, d) => [1, 2, 3].map((w) => `fr-2026-12-${String(d + 1).padStart(2, "0")}-w${w}`)).flat();
+test("a wander's shape is the same on a retry, spreads over every shape, and isn't the long one in a rut", () => {
+  const ids = Array.from({ length: 365 }, (_, d) => new Date(Date.UTC(2026, 0, 1 + d)).toISOString().slice(0, 10))
+    .flatMap((day) => [1, 2, 3].map((w) => `fr-${day}-w${w}`));
   assert.equal(lib.shapeFor(ids[0], []), lib.shapeFor(ids[0], []));
-  const shapes = new Set(ids.map((id) => lib.shapeFor(id, [])));
-  assert.equal(shapes.size, 7, "every shape comes up across a month of wanders");
-  const long = [...shapes].find((shape) => shape.startsWith("the whole post"));
-  assert.ok(long);
+  const counts = new Map();
+  for (const id of ids) counts.set(lib.shapeFor(id, []), (counts.get(lib.shapeFor(id, [])) ?? 0) + 1);
+  assert.equal(counts.size, lib.SHAPES.length, "every shape comes up across a year of wanders");
+  const fair = ids.length / lib.SHAPES.length;
+  for (const [shape, n] of counts) assert.ok(n > fair / 2 && n < fair * 2, `${shape}: ${n} of ${ids.length}`);
+  const long = lib.SHAPES.find((s) => s.long).text;
   const inRut = ids.map((id) => lib.shapeFor(id, [244, 271, 90]));
   assert.ok(!inRut.includes(long), "no whole-post shape while most recent ideas filled the post");
-  assert.equal(new Set(inRut).size, 6);
+  assert.equal(new Set(inRut).size, lib.SHAPES.length - 1);
+});
+
+test("the skill lists every shape a wander can suggest, word for word", () => {
+  const skill = readFileSync(new URL("../agent/skills/free-range.md", import.meta.url), "utf8");
+  const list = /Some shapes, short to long:\n\n((?:[-\s][^\n]*\n)+)\n/.exec(skill)?.[1];
+  assert.ok(list);
+  const listed = list.split(/^- /m).slice(1).map((item) => item.replaceAll(/\s+/g, " ").trim());
+  assert.deepEqual(listed, lib.SHAPES.map((s) => s.text));
+  assert.equal(new Set(listed).size, listed.length);
 });
 
 test("suggests for the wander the droplet started, on the callback URL", async () => {

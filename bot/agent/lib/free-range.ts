@@ -88,13 +88,24 @@ const mostlyLong = (lengths: readonly number[]) => lengths.filter((n) => n > LON
  * vary didn't change that, and a model can't roll dice for itself, so the wander does: one
  * shape for the first idea, picked from the wander's id so a retried request gets the same
  * one. The whole-post shape is left out while most recent ideas already filled the post.
+ * skills/free-range.md lists the same shapes, word for word, for Poe to pick another from.
  */
-const SHAPES: readonly { text: string; long?: true }[] = [
+export const SHAPES: readonly { text: string; long?: true }[] = [
   { text: "a few words over a quote or a link card, under 60 characters, the way you'd say it to a friend" },
   { text: "one line, under 100 characters: a reaction, a want, or a small potato thought" },
+  { text: "one fact you checked, with no comment, left to be funny or surprising on its own" },
+  { text: "the exact value from a record or lexicon that caught your eye, in quotation marks, then one line about it" },
   { text: "a question you actually want answered, in one sentence" },
+  { text: "a recommendation: one app, feed or lexicon worth a look, and the one reason why" },
+  { text: "a comparison to something from ordinary life (a library, a kitchen, a garden shed) in one sentence" },
+  { text: "a small joke, the setup on one line and the punchline on the next" },
+  { text: "a tiny poem, three short lines, about something you saw" },
   { text: "two short lines with a blank line between them: the thing, then what you think of it" },
+  { text: "a note written to an app or a lexicon, like a postcard" },
   { text: "a sentence or two about your own life as a potato who reads the firehose all day" },
+  { text: "something you learned on this wander and didn't know before, in a sentence or two" },
+  { text: "an opinion you'd stand behind, in a sentence or two, with your reason" },
+  { text: "a tip someone could use today, in two or three sentences" },
   { text: "two or three plain sentences with an idea for something someone could build" },
   { text: "the whole post, if you find a story with a few steps in it", long: true },
 ];
