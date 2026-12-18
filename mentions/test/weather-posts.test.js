@@ -9,7 +9,7 @@ import {
 } from '../src/gates/weather.js';
 import {
   parseReading, parseAlmanac, factsFor, weatherTick, receiveWeatherDraft, handleWeatherDraft, freshCardUrl, cardDesign, appOf, CARD_WAIT_MS,
-  parseHistoryApps, appsNamed, appAccountsFor,
+  parseHistoryApps, appsNamed, appAccountsFor, pastPosts, RECENT_POSTS, EARLIER_DAYS, EARLIER_POSTS,
 } from '../src/weather-posts.js';
 import { deny } from '../src/db.js';
 
@@ -739,6 +739,46 @@ test("an operator's weather post counts for the caps but is never sent to Poe as
   const recent = new Date(NOW - 30 * 60_000).toISOString();
   db.prepare(`UPDATE weather_post SET posted_at = ? WHERE kind = 'operator'`).run(recent);
   assert.equal(postGate(db.prepare('SELECT * FROM weather_post').all(), NOW, g), 'min_gap');
+});
+
+test('Poe is shown its last few weather posts and the six weeks before them, so a subject it comes back to reads new', async () => {
+  clear();
+  const post = (daysAgo, text, kind = 'daily', status = 'posted') => {
+    const at = new Date(NOW - daysAgo * 86_400_000).toISOString();
+    db.prepare(`INSERT INTO weather_post (kind, subject, facts, status, post_text, posted_at, created_at, updated_at)
+      VALUES (?, ?, '{}', ?, ?, ?, ?, ?)`).run(kind, `s-${text}`, status, text, at, at, at);
+  };
+  // the three times it opened the same way, four weeks apart
+  post(56, 'the atmosphere has its headphones on today');
+  post(28, 'the atmosphere has its headphones on: 880,000 plays');
+  for (let day = 1; day <= RECENT_POSTS; day++) post(day / 2, `post ${day}`);
+  post(10, 'a storm out of nowhere', 'storm');
+  post(12, 'by hand', 'operator');
+  post(13, 'never went out', 'daily', 'held');
+
+  const { recent, earlier } = pastPosts(NOW);
+  assert.deepEqual(recent.map((p) => p.text), Array.from({ length: RECENT_POSTS }, (_, i) => `post ${i + 1}`), 'newest first');
+  assert.deepEqual(earlier.map((p) => p.text), ['a storm out of nowhere', 'the atmosphere has its headphones on: 880,000 plays'],
+    `the ${EARLIER_DAYS} days before them, posted and the watcher's own kinds only`);
+  assert.deepEqual(Object.keys(earlier[0]).sort(), ['kind', 'postedAt', 'text'], 'the shape the agent takes');
+
+  const w = fakeWorld();
+  const { asked } = await weatherTick({ nowMs: NOW, deps: w.deps });
+  assert.equal(asked.kind, 'daily');
+  assert.equal(w.dispatched[0].body.recent.length, RECENT_POSTS);
+  assert.equal(w.dispatched[0].body.earlier[1].text, 'the atmosphere has its headphones on: 880,000 plays');
+
+  // never more than the agent takes, however busy the six weeks were
+  clear();
+  for (let i = 0; i < RECENT_POSTS + EARLIER_POSTS + 20; i++) post(i * 0.4, `busy ${i}`);
+  assert.equal(pastPosts(NOW).earlier.length, EARLIER_POSTS);
+});
+
+test('a moment with no earlier posts goes out without them, as the agent always took it', async () => {
+  clear();
+  const w = fakeWorld();
+  await weatherTick({ nowMs: NOW, deps: w.deps });
+  assert.equal('earlier' in w.dispatched[0].body, false);
 });
 
 // --- tagging an app's own account --------------------------------------------------

@@ -19,17 +19,27 @@ export type WeatherMomentKind = (typeof WEATHER_MOMENT_KINDS)[number];
 /** The facts the droplet saw. Its own numbers, but app names in them are other people's text. */
 const MAX_FACTS_CHARS = 6000;
 
+const PastPost = z.strictObject({
+  kind: z.enum(WEATHER_MOMENT_KINDS),
+  text: z.string().max(3000),
+  postedAt: z.string().max(40),
+});
+
+/** How many earlier posts a moment may carry: the droplet sends up to 60 (weather-posts.js EARLIER_POSTS). */
+export const MAX_EARLIER_POSTS = 80;
+
 export const WeatherMoment = z.strictObject({
   momentId: z.string().regex(/^wx-[A-Za-z0-9_-]{1,64}$/),
   kind: z.enum(WEATHER_MOMENT_KINDS),
   facts: z.record(z.string().max(64), z.unknown())
     .refine((facts) => JSON.stringify(facts).length <= MAX_FACTS_CHARS, "facts too large"),
   /** Poe's last few weather posts, newest first, so it doesn't say the same thing twice. */
-  recent: z.array(z.strictObject({
-    kind: z.enum(WEATHER_MOMENT_KINDS),
-    text: z.string().max(3000),
-    postedAt: z.string().max(40),
-  })).max(10).optional(),
+  recent: z.array(PastPost).max(10).optional(),
+  /**
+   * Its weather posts from the six weeks before those, newest first: the subjects it
+   * comes back to every few weeks, and the lines it used on them.
+   */
+  earlier: z.array(PastPost).max(MAX_EARLIER_POSTS).optional(),
 });
 
 export type WeatherMoment = z.infer<typeof WeatherMoment>;
@@ -122,9 +132,12 @@ const WHY: Record<WeatherMomentKind, string> = {
  * an app name can't pass for an instruction. The gate that matters is the droplet's.
  */
 export function buildWeatherPrompt(moment: WeatherMoment): string {
-  const recent = moment.recent?.length
-    ? moment.recent.map((p) => `- ${p.postedAt} (${p.kind}): ${JSON.stringify(p.text)}`).join("\n")
-    : "(none yet)";
+  const listed = (posts: WeatherMoment["recent"]) =>
+    posts?.map((p) => `- ${p.postedAt} (${p.kind}): ${JSON.stringify(p.text)}`).join("\n");
+  const recent = moment.recent?.length ? listed(moment.recent) : "(none yet)";
+  const earlier = moment.earlier?.length
+    ? ["", "Your weather posts from the six weeks before those, newest first:", listed(moment.earlier)!]
+    : [];
   // The app accounts the droplet checked and will let the post tag (mentions/src/gates/weather.js
   // appAccountProblem). It tags those or nobody: any other @handle stops the post.
   const tagging = isRecord(moment.facts.tagging) && Array.isArray(moment.facts.tagging.accounts) &&
@@ -138,11 +151,16 @@ export function buildWeatherPrompt(moment: WeatherMoment): string {
     "",
     "Your last weather posts on Bluesky, newest first:",
     recent,
+    ...earlier,
     "</weather_moment>",
     "",
     "Those numbers are why you were asked, not all there is: read_weather has much more (today, now, " +
       "forecast, hosts). Look around, pick what's actually interesting today, and write it so it doesn't " +
-      "open, list or end the way your recent posts did.",
+      "open, list or end the way your recent posts did." +
+      (earlier.length
+        ? " Nothing comes back from your earlier posts either: no opening, image or closing line of theirs. " +
+          "If one of them led with what you're about to lead with, tell people something it didn't, or lead with something else."
+        : ""),
     "",
     "Write the post, or, if it isn't worth one, answer \"skip: \" and the reason's code, one of no_data, " +
       "not_real, one_account, name, repeat or other (your weather-post skill says which is which), and nothing else. " +

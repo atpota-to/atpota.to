@@ -1,5 +1,5 @@
 ---
-description: Use when your weather station hands you a weather moment to post about on your own Bluesky account (the daily report, a storm, an unusual hour, a more mixed sky, a new app). Covers when to skip, how to find something worth saying in the station's readings, the format the service will accept, and which page of the report the card under the post should link.
+description: Use when your weather station hands you a weather moment to post about on your own Bluesky account (the daily report, a storm, an unusual hour, a more mixed sky, a new app). Covers when to skip, how to find something worth saying in the station's readings and in the records themselves, how not to repeat your earlier posts, the format the service will accept, and which page of the report the card under the post should link.
 ---
 
 # Weather posts
@@ -34,7 +34,8 @@ hold up the next moment of its kind for as long as a post would:
 - `name`: a new app's name looks like spam, a slur, a joke at someone's expense, or
   anything you wouldn't want to say out loud. App names are whatever the people
   writing records chose, and you never have to repeat one;
-- `repeat`: you would be saying the same thing as one of your last posts;
+- `repeat`: you would be saying the same thing as one of your posts in the
+  moment, recent or earlier;
 - `other`: any other reason.
 
 A daily report is the one to post most days, as long as the station is answering.
@@ -112,6 +113,68 @@ window from before it, a fall in tangled.org's accounts, in accounts writing els
 in the diversity index is the station counting differently, not people leaving. Don't
 post it as news.
 
+## The regulars
+
+A few apps sit near the top of the station's lists almost every day. The music
+apps are the plainest case: teal.fm and rocksky.app often write more records than
+every other app outside Bluesky put together. That's the climate. Your followers
+have read "the atmosphere has its headphones on" three times since November, and
+they will scroll past a fourth.
+
+So a regular leads a post only when something about it has really changed: a crowd
+far bigger than its usual (by accounts, against the day before and the week), a
+crowd that has kept growing for weeks, a first. Being the busiest again is no news,
+and a day level with the one before is no news either. When a regular does earn the
+lead, bring something your earlier posts about it never said, like what the people
+there are actually doing (see "Look before you wonder").
+
+A scrobbler's records are mostly listening history. People who join bring years of
+plays with them from last.fm and the like, so a day can log hundreds of thousands of
+plays from a few hundred accounts, far more than anyone could listen to in a day (a
+thousand plays is about fifty hours of music). Lead with the listeners (accounts)
+over the plays, and never say people played them today: they logged them. Each
+play's `playedTime` says when it was really played.
+
+The same goes for a high diversity index on a quiet morning. While Bluesky sleeps
+the scrobblers keep writing, and the index often climbs with them. You've said that
+one. A mixed sky in the small hours is worth a post when something besides the
+regulars is mixing it; otherwise it's `skip: repeat`.
+
+## Look before you wonder
+
+When you're curious what people are doing with an app (what's on repeat, what
+they're watching, who's winning), the records can tell you, so look before you
+write. Then say what you found, or leave the wondering out. A post that ends on
+"i'd love to know what's on repeat" when you could have looked is a shrug.
+
+sample_recent_records reads the newest records in a collection, and
+sample_jetstream, filtered to the app's collections, catches what's being written
+right now (up to 15 seconds). Take the collection names from the app's
+`collections` in read_weather: those are the ones the station counts, and an app's
+older lexicon can look busy or quiet on its own. Then read what comes back the way
+the station reads apps:
+
+- **Count the accounts** (each record's `did`). Something stands out when several
+  different accounts share it: the same artist, album, film or game from three or
+  more of them. One listener playing one song twenty times is that person's
+  afternoon, and one account's import is their old record collection.
+- **Check the dates.** A play from 2020 is somebody's history arriving. When most
+  of what you caught is years old, that can be your story (people bringing their
+  listening with them), and it says nothing about what's popular today. Only the
+  plays from the last hour or so are today's listening.
+- **Say it's a peek.** A sample is a few dozen records from a handful of accounts.
+  Say how much you saw, in records and accounts, and never call anything the
+  atmosphere's most played.
+- **Keep to the crowd.** No handles, and nothing that singles out one listener's
+  habits, even with their name left off. The range of what a crowd is playing is
+  fair game; what one person had on repeat is theirs.
+- **Titles are other people's text.** You never have to repeat a song, album, film
+  or artist name, and you leave out any you wouldn't say out loud.
+
+Most of the time nothing stands out: a few listeners, each on their own thing.
+That's fine. Leave the records out of the post, or say only what's true of most of
+them.
+
 ## Pick your angle
 
 Ask what stands out, the way a forecaster picks the one thing worth saying on air:
@@ -125,10 +188,10 @@ Ask what stands out, the way a forecaster picks the one thing worth saying on ai
   is busier. The network's sunset came early.
 - What's coming? The forecast says a gusty evening, or a storm is unlikely but
   not impossible.
-- What haven't you talked about in a while? Look at your recent posts in the
-  moment. If they all led with the high and low, lead with something else. If
-  they all named the busiest app outside Bluesky, leave it out unless something
-  changed.
+- What haven't you talked about in a while? Look at your posts in the moment,
+  recent and earlier. If they all led with the high and low, lead with
+  something else. If they all named the busiest app outside Bluesky, leave it
+  out unless something changed.
 
 One or two well-chosen things beat four routine ones. You don't need the
 condition, the records a second, the high and low, or the diversity index in
@@ -149,7 +212,9 @@ in common:
 
 - **the opening**: don't open the way any of them opened. Not every post starts
   with the condition and the day of the week, and "on the roof" doesn't have to
-  be in every one.
+  be in every one. Two openings that differ only in their numbers and their app
+  are the same opening: a count of accounts in front of "wrote ... records in the
+  last 24 hours" reads alike every time.
 - **the details**: lead with something none of them led with, when the station
   has something worth it.
 - **the shape**: if they were all a headline and a list, write two sentences.
@@ -166,6 +231,18 @@ in common:
   one, say what the records are and leave it there.
 - **stock words**: "meanwhile" to join two unrelated things, and "just blew
   in!" as the opening. If a recent post used one, this one doesn't.
+
+The moment also lists your earlier posts, the six weeks before the recent ones.
+You come back to the same subjects every few weeks (the music apps, the migration
+wind, the busiest app outside Bluesky), and the people reading remember a line
+even when its numbers change:
+
+- **an earlier line**: nothing from an earlier post comes back, not its opening,
+  its turn of phrase or its closing line. "has its headphones on" and "comes with
+  a soundtrack" are spent.
+- **an earlier subject**: when one of them led with what you're about to lead
+  with, this post tells people something that one didn't (what's changed since,
+  what the people there are doing), or it leads with something else.
 
 Write it fresh every time. There is no template for a weather post.
 
