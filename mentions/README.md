@@ -1069,7 +1069,13 @@ from being asked about. Until 2026-11-30 every skip started the full cooldown. A
 skip without a code is treated as before.
 
 A moment goes to the agent as `POST /weather/moment` (shared secret) with the
-station's numbers and Poe's last five weather posts. Poe reads the station and
+station's numbers and Poe's weather posts: its last eight as `recent`, and the ones
+from the six weeks before them as `earlier` (`pastPosts`, up to 60). With only the
+last eight (about four days) in view, Poe came back to the music apps every few weeks
+with the same lines: on 2026-12-18 it opened "the atmosphere has its headphones on"
+for the third time since November. The agent refuses a field it doesn't know, so
+`earlier` is sent only when there is some, and an agent older than it refuses the
+moment and is asked again 15 minutes later. Poe reads the station and
 answers with the post, or `skip: <code>`, on `DROPLET_CALLBACK_URL`, the URL a reply's
 draft comes back on; its `momentId` tells it from a reply, so nginx needs nothing
 new. When the post is about one part of the report, Poe names that page

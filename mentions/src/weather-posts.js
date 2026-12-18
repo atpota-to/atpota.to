@@ -434,13 +434,29 @@ function finish(id, status, extra = {}, from = null) {
     .run(status, ...cols.map((c) => extra[c]), nowIso(), id, ...(from ? [from] : [])).changes > 0;
 }
 
-/** Poe's last few weather posts, newest first, so it doesn't repeat itself. */
-function recentPosts() {
+/** How many of Poe's weather posts it reads as its last few, the ones not to open, list or end like. */
+export const RECENT_POSTS = 8;
+/**
+ * How far back the ones before those go, and how many at most. Poe comes back to the
+ * same subjects every few weeks, and with only its last eight (four days) in view it
+ * couldn't tell: on 2026-12-18 it opened "the atmosphere has its headphones on" for
+ * the third time since November, the last 28 days before.
+ */
+export const EARLIER_DAYS = 42;
+export const EARLIER_POSTS = 60;
+
+/**
+ * Poe's weather posts, newest first, so it doesn't repeat itself: `recent`, its last
+ * few, and `earlier`, the six weeks before them.
+ */
+export function pastPosts(nowMs = Date.now()) {
   // Only the watcher's own kinds: the agent's schema refuses any other, and an
   // operator's weather post (operator-posts.js, kind 'operator') is here for the caps.
-  return db.prepare(`SELECT kind, post_text AS text, posted_at AS postedAt FROM weather_post
+  const rows = db.prepare(`SELECT kind, post_text AS text, posted_at AS postedAt FROM weather_post
     WHERE status = 'posted' AND kind IN (${MOMENT_KINDS.map(() => '?').join(', ')})
-    ORDER BY posted_at DESC LIMIT 8`).all(...MOMENT_KINDS);
+    ORDER BY posted_at DESC LIMIT ?`).all(...MOMENT_KINDS, RECENT_POSTS + EARLIER_POSTS);
+  const since = new Date(nowMs - EARLIER_DAYS * DAY).toISOString();
+  return { recent: rows.slice(0, RECENT_POSTS), earlier: rows.slice(RECENT_POSTS).filter((p) => p.postedAt >= since) };
 }
 
 /**
@@ -583,8 +599,11 @@ export async function weatherTick({ nowMs = Date.now(), deps = defaultDeps } = {
     accounts.length ? JSON.stringify(accounts) : null, at, at).lastInsertRowid);
   // the card first, as the sky is now, before Poe takes its few minutes to write
   await captureCard(id, at, moment, nowMs, deps);
+  // `earlier` only when there is some, so a moment with none is the one the agent always took.
+  const { recent, earlier } = pastPosts(nowMs);
   try {
-    await dispatchMoment({ momentId: `wx-${id}`, kind: moment.kind, facts, recent: recentPosts() }, deps.fetcher);
+    await dispatchMoment({ momentId: `wx-${id}`, kind: moment.kind, facts, recent, ...(earlier.length ? { earlier } : {}) },
+      deps.fetcher);
   } catch (err) {
     captured.delete(id);
     finish(id, 'failed', { detail: err.message }, 'dispatched');
