@@ -1346,8 +1346,9 @@ It needs no env var, no nginx block and no schema change. The order is: merge, l
 the site deploy so `atpota.to/poe-sprite/manifest.json` answers, then run the
 command on the droplet. After a change to the art, run it again.
 
-Not checked yet: a real write, how soon rpg.actor lists an account it hasn't seen
-before, and which of its pages show the faces.
+It first ran on 20 December 2026. The write went through, rpg.actor listed Poe
+three seconds later, and its profile page shows the main sheet. That page has no
+control for faces, so they are for games that read `emoteSheets`.
 
 ## Poe's memory: guidance, the backup log, the digest and the admin page
 
