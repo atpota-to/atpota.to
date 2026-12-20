@@ -45,6 +45,7 @@ import {
   nextTid, ogContent, pageUrls, parseIssueLink, taggedLine,
 } from './dispatch.js';
 import { postTextProblem } from './operator-posts.js';
+import { publicPage } from './public-web.js';
 import { splitDmText } from './operator-dm.js';
 
 db.exec(`
@@ -1276,15 +1277,10 @@ export function startDispatchDrafts() {
 
 // --- the network -------------------------------------------------------------------------------
 
-const PAGE_META_BYTES = 1024 * 1024;
+// Here since before public-web.js existed; importers of it from this file still work.
+export { publicPage };
 
-/** Whether a URL is a public https page: never an address on this machine or its network. */
-export function publicPage(url) {
-  let u;
-  try { u = new URL(url); } catch { return false; }
-  return u.protocol === 'https:' && !u.username && !u.password && u.hostname.includes('.') &&
-    !/^[\d.]+$|^\[|^localhost\.?$|\.localhost\.?$|\.local\.?$|\.internal\.?$|\.lan\.?$|\.home\.arpa\.?$/i.test(u.hostname);
-}
+const PAGE_META_BYTES = 1024 * 1024;
 
 /**
  * A page's HTML, for its card. Redirects are followed by hand, at most three, and

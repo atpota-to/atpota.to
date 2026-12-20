@@ -207,6 +207,11 @@ export const GATE_DEFAULTS = {
   // An account a weather post tagged isn't offered again for this many days, so a
   // busy app isn't notified every day it's busy.
   weatherTagCooldownDays: 7,
+  // A weather post links an app's name, written without the @, to https://<its
+  // domain> only when the app passes the same checks as tagging (gates/weather.js
+  // appLinkable) and its site answers. Every other name stays plain text. false
+  // turns the links off and leaves tagging as it is.
+  weatherLinkApps: true,
 
   maxOtherMentions: 2,
   // A reply may tag the people who run Poe (ADMIN_DIDS), checked by DID at post

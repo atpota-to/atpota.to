@@ -34,7 +34,8 @@ import {
   byteLength, detectHandles, detectLinks, findSiteNames, graphemeLength, hasSchemelessUrl, mentionFacets, siteLinkFacets,
 } from './richtext.js';
 import { checkMentions, fitPostText, nextTid, ogContent, ogImageUrl, parseConfirmation, postUrl, taggedLine } from './dispatch.js';
-import { fetchPublicPage, publicPage } from './dispatch-drafts.js';
+import { fetchPublicPage } from './dispatch-drafts.js';
+import { publicPage, siteOpens } from './public-web.js';
 import { splitDmText } from './operator-dm.js';
 
 db.exec(`
@@ -126,8 +127,6 @@ const POST_MAX_BYTES = 3000;
 export const MAX_TAGS = 3;
 /** The most bare site names one idea checks and links; any after these stay plain text. */
 const MAX_SITE_LINKS = 6;
-/** How long a site gets to open, redirects included. Poe's tool call is waiting. */
-const SITE_CHECK_MS = 5000;
 const NOTE_MAX_GRAPHEMES = 400;
 const CALLS_PER_TURN = 12;
 const RECENT_FOR_POE = 15;
@@ -995,29 +994,6 @@ async function pageMeta(url) {
   const description = ogContent(html, 'og:description') ??
     /<meta\b[^>]*name=["']description["'][^>]*content=["']([^"']{1,1000})["']/i.exec(html)?.[1] ?? null;
   return { title: decode(title), description: decode(description) };
-}
-
-/**
- * Whether a site is there: following at most three redirects, each to a public https
- * page, it answers within SITE_CHECK_MS with anything but "not found" or a server
- * error. A bot wall (401, 403, 429) counts, because it proves there's a site and a
- * person gets through it; what this keeps plain is a name with no site behind it.
- */
-export async function siteOpens(url, { fetcher = fetch } = {}) {
-  const signal = AbortSignal.timeout(SITE_CHECK_MS);
-  let at = url;
-  for (let hop = 0; hop < 4; hop++) {
-    if (!publicPage(at)) return false;
-    const res = await fetcher(at, { redirect: 'manual', signal, headers: { accept: 'text/html' } });
-    await res.body?.cancel();
-    const location = res.headers.get('location');
-    if (res.status >= 300 && res.status < 400 && location) {
-      at = new URL(location, at).href;
-      continue;
-    }
-    return res.status < 400 || [401, 403, 429].includes(res.status);
-  }
-  return false;
 }
 
 const THUMB_MAX_BYTES = 950 * 1000;
