@@ -357,6 +357,7 @@ is worth more than the convenience of a client library.
 | `src/weather-posts.js` | Poe's weather posts: the watcher, the draft callback, the poster |
 | `src/gates/weather.js` | every decision about a weather post |
 | `src/profile-look.js` | Poe's avatar and banner changing with the sky |
+| `src/rpg-sprite.js` | Poe's rpg.actor sprite record, written only by `npm run rpg-sprite` |
 
 ---
 
@@ -1286,6 +1287,67 @@ change made. To stop it, add `PROFILE_LOOK=off` to `/root/atpotato-mentions/.env
 and `systemctl restart atpotato-mentions`; `PROFILE_LOOK=dry-run` keeps working
 each look out and logging it without writing anything. The kill switch stops it
 at once, without a restart.
+
+## Poe's rpg.actor sprite (`npm run rpg-sprite`)
+
+[rpg.actor](https://rpg.actor) and the games built on it read a character's sprite
+from one record in the character's own repo, `actor.rpg.sprite/self`. Poe's is a
+walking sheet (144x192, twelve 48x48 frames) and eight more sheets the same size,
+one for each of Poe's other faces. `branding/poe-sprite/README.md` has the pictures
+and how they are drawn.
+
+rpg.actor's site can't write this record for Poe: its painter saves one sheet and
+no faces, and its expression maker only works on sprites its generator built. This
+service holds the only credential that can, so the record is written from here
+(`src/rpg-sprite.js`), by a command an operator runs. The running service never
+touches it.
+
+```bash
+npm run rpg-sprite                          # show the record and what it would change. writes nothing
+npm run rpg-sprite -- --write               # upload the sheets and write the record
+npm run rpg-sprite -- --from ./poe-sprite   # read the sheets from a folder, or another https address
+```
+
+The first line it prints is the account it will write to, which is whichever one
+`ATPOTATO_DID` names. Read it before adding `--write`.
+
+The sheets come from the website (`atpota.to/poe-sprite`, named in its
+`manifest.json`, drawn by `branding/poe-sprite/render.mjs`), so nothing is drawn
+here. They are fetched only from there, without following redirects. Each must be
+a PNG under 1 MB whose own header gives the size the manifest says, and the
+manifest is held to the lexicon's limits before anything else happens.
+
+A dry run reads the record that is there, works out the new one, and lists what
+would change. It reads without logging in. It can show the exact record because a blob's CID
+is a hash of its bytes, worked out here the way the PDS does.
+
+A write then does four things, in order:
+
+1. Stops if the kill switch is engaged. A nap doesn't stop it, since this is not a post.
+2. Uploads each sheet once (nine uploads; `neutral` shares the main sheet's blob)
+   and stops if the PDS stores one under a CID other than the one worked out.
+3. Puts the record, swapped against the record as read, so an edit made in between
+   is never written over.
+4. Asks rpg.actor to read Poe again (`POST rpg.actor/api/refresh-actor` with the
+   DID, as rpg.actor's painter does after a save). If that fails the command says
+   so, and the record is still written.
+
+The record is written whole from the manifest. Two things are kept from a record
+already there: `createdAt`, and `spriteBackdrop`, so a backdrop picked on
+rpg.actor's site stays. Anything else in it is dropped, and the dry run lists what.
+When the record already says what the manifest says, nothing is written, even with
+`--write`.
+
+`actor.rpg.sprite` is not in the list of collections `putRecord` will write
+(`WRITABLE` in `src/atproto.js`). Like the profile, it has its own function, which
+writes that one record and nothing else.
+
+It needs no env var, no nginx block and no schema change. The order is: merge, let
+the site deploy so `atpota.to/poe-sprite/manifest.json` answers, then run the
+command on the droplet. After a change to the art, run it again.
+
+Not checked yet: a real write, how soon rpg.actor lists an account it hasn't seen
+before, and which of its pages show the faces.
 
 ## Poe's memory: guidance, the backup log, the digest and the admin page
 

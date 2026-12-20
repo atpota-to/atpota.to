@@ -1,0 +1,60 @@
+{
+  "name": "Poe",
+  "sheet": "poe-sprite.png",
+  "width": 144,
+  "height": 192,
+  "columns": 3,
+  "rows": 4,
+  "frames": 12,
+  "frameWidth": 48,
+  "frameHeight": 48,
+  "animationSpeed": 200,
+  "backdrop": "sunrise",
+  "emotes": [
+    {
+      "name": "neutral",
+      "label": "Normal",
+      "file": "poe-sprite.png"
+    },
+    {
+      "name": "blink",
+      "label": "Blink",
+      "file": "emotes/blink.png"
+    },
+    {
+      "name": "happy",
+      "label": "Happy",
+      "file": "emotes/happy.png"
+    },
+    {
+      "name": "kawaii",
+      "label": "Kawaii",
+      "file": "emotes/kawaii.png"
+    },
+    {
+      "name": "wink",
+      "label": "Wink",
+      "file": "emotes/wink.png"
+    },
+    {
+      "name": "shock",
+      "label": "Wow",
+      "file": "emotes/shock.png"
+    },
+    {
+      "name": "tired",
+      "label": "Sleepy",
+      "file": "emotes/tired.png"
+    },
+    {
+      "name": "angry",
+      "label": "Scawy",
+      "file": "emotes/angry.png"
+    },
+    {
+      "name": "dead",
+      "label": "Dead",
+      "file": "emotes/dead.png"
+    }
+  ]
+}

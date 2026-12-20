@@ -409,6 +409,40 @@ export async function putOwnProfile(record, swapRecord) {
   return res.json;   // { uri, cid }
 }
 
+// --- Poe's rpg.actor sprite ---------------------------------------------------
+// Only rpg-sprite.js writes it, and only when an operator runs its command. The
+// service never does.
+export const RPG_SPRITE_COLLECTION = 'actor.rpg.sprite';
+
+/** Our actor.rpg.sprite record ({ uri, cid, value }), or null when there is none. */
+export function getOwnRpgSprite() {
+  return getPublicRecord(config.botDid, RPG_SPRITE_COLLECTION, 'self');
+}
+
+/**
+ * Write our actor.rpg.sprite record. To replace one, give the cid it was read at
+ * (swapRecord), so an edit made in between is never written over. Leave it out
+ * only to create the first. The kill switch stops it.
+ */
+export async function putOwnRpgSprite(record, swapRecord) {
+  if (swapRecord !== undefined && (typeof swapRecord !== 'string' || !swapRecord)) {
+    throw new Error('putOwnRpgSprite needs the cid it read, or none at all for a first record');
+  }
+  const res = await authed((t) => {
+    if (killSwitchEngaged()) throw new Error('sprite change paused by kill switch');
+    return rawPost('com.atproto.repo.putRecord', {
+      repo: config.botDid, collection: RPG_SPRITE_COLLECTION, rkey: 'self', record,
+      ...(swapRecord ? { swapRecord } : {}),
+    }, t);
+  });
+  if (!res.ok) {
+    const err = new Error(`putRecord (rpg sprite) failed: ${res.status} ${res.json?.error ?? res.text.slice(0, 300)}`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json;   // { uri, cid }
+}
+
 // --- the publisher credential -------------------------------------------------
 // Dispatch issues are site.standard.document records in atpota.to's repo, so
 // linking an issue to its announcement needs atpota.to's credential. It gets
