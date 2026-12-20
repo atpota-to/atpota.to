@@ -20,7 +20,8 @@
     "weather": "/opt/node22/bin/node --env-file=.env src/tools/weather.js",
     "export-labels": "/opt/node22/bin/node --no-warnings --env-file=.env src/tools/export-labels.js",
     "drafts": "/opt/node22/bin/node --env-file=.env src/tools/drafts.js",
-    "profile-look": "/opt/node22/bin/node --env-file=.env src/tools/profile-look.js"
+    "profile-look": "/opt/node22/bin/node --env-file=.env src/tools/profile-look.js",
+    "rpg-sprite": "/opt/node22/bin/node --no-warnings --env-file=.env src/tools/rpg-sprite.js"
   },
   "dependencies": {}
 }
