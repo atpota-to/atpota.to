@@ -121,6 +121,60 @@ test('only the handles named get a mention facet; the rest stay text', () => {
   assert.deepEqual(mentionFacets('hi @a.example', null), []);
 });
 
+// --- bare site names: free-range posts link them, replies never do ------------
+
+import { findSiteNames, hasSchemelessUrl, siteLinkFacets } from '../src/richtext.js';
+
+// The wander post from 2026-12-20 that went out with all three names as plain words.
+const WANDER_POST = "any atproto app can dress your rpg.actor sprite: it writes a give record and you accept the item. "
+  + "witchsky.app gives a witchy hat, mu.social's advent calendar a snow suit. a book app could hand out reading glasses at your 50th book.";
+
+test('REGRESSION 2026-12-20: the site names in a wander post are found, possessive and all', () => {
+  assert.deepEqual(findSiteNames(WANDER_POST).map((s) => s.host), ['rpg.actor', 'witchsky.app', 'mu.social']);
+});
+
+test('a site name is whole, without the full stop or quote mark after it', () => {
+  const hosts = (t) => findSiteNames(t).map((s) => s.host);
+  assert.deepEqual(hosts('try rpg.actor.'), ['rpg.actor']);
+  assert.deepEqual(hosts('(witchsky.app) and "mu.social", or atpota.to...'), ['witchsky.app', 'mu.social', 'atpota.to']);
+  assert.deepEqual(hosts('mu.social\u2019s pets'), ['mu.social']);
+  assert.deepEqual(hosts('Witchsky.App'), ['witchsky.app'], 'lowercased');
+  // An NSID is found whole, never as the domain at its end. Opening it is what keeps it plain.
+  assert.deepEqual(hosts('see app.bsky.feed.post records'), ['app.bsky.feed.post']);
+});
+
+test('handles, URLs, email addresses, abbreviations and versions are not site names', () => {
+  for (const t of ['@witchsky.app hi', 'https://rpg.actor', 'mail someone@example.com', 'e.g. this, i.e. that',
+    'v1.2.3', 'rpg.actor-ish', 'witchsky.app/settings', 'wow... ok']) {
+    assert.deepEqual(findSiteNames(t), [], t);
+  }
+});
+
+test('a site name with a path after it is a link missing its scheme', () => {
+  assert.equal(hasSchemelessUrl('see github.com/bluesky-social'), true);
+  assert.equal(hasSchemelessUrl('(witchsky.app/settings)'), true);
+  assert.equal(hasSchemelessUrl('witchsky.app gives a witchy hat'), false);
+  assert.equal(hasSchemelessUrl('and/or 1.5/10 km/h'), false);
+  assert.equal(hasSchemelessUrl('at://did:plc:abc/app.bsky.feed.post/3k'), false);
+});
+
+test('only the hosts named get a link facet, to https://<host>, and offsets are bytes after emoji', () => {
+  const text = `\u{1F954} ${WANDER_POST}`;
+  const slice = (f) => Buffer.from(text).subarray(f.index.byteStart, f.index.byteEnd).toString();
+  const facets = siteLinkFacets(text, ['RPG.actor', 'mu.social']);
+  assert.deepEqual(facets.map((f) => [slice(f), f.features]), [
+    ['rpg.actor', [{ $type: 'app.bsky.richtext.facet#link', uri: 'https://rpg.actor' }]],
+    ['mu.social', [{ $type: 'app.bsky.richtext.facet#link', uri: 'https://mu.social' }]],
+  ]);
+  assert.deepEqual(siteLinkFacets(text, []), []);
+  assert.deepEqual(siteLinkFacets(text, null), []);
+});
+
+test('replies still never link a bare name', () => {
+  assert.deepEqual(detectLinks(WANDER_POST), []);
+  assert.deepEqual(linkFacets(WANDER_POST), []);
+});
+
 // --- expandLinks: the agent gets the URL, not the display form -----------------
 
 import { expandLinks, shortenLinks } from '../src/richtext.js';

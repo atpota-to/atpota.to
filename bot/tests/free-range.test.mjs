@@ -122,6 +122,17 @@ test("suggests for the wander the droplet started, on the callback URL", async (
   } finally { f.restore(); }
 });
 
+test("Poe hears which accounts its idea tags and which site names link", async () => {
+  const f = withFetch(() => Response.json({ accepted: true, id: 14, tags: [{ handle: "witchsky.app", displayName: "Witchsky" }],
+    links: ["https://rpg.actor", "https://mu.social"] }));
+  try {
+    assert.deepEqual(await tool.execute({ text: "@witchsky.app and rpg.actor and mu.social" }, ctx(wanderCaller)), {
+      suggested: true, id: 14, tags: [{ handle: "witchsky.app", displayName: "Witchsky" }],
+      links: ["https://rpg.actor", "https://mu.social"],
+    });
+  } finally { f.restore(); }
+});
+
 test("in an operator DM it can change an idea; in a wander it can't", async () => {
   const f = withFetch(() => Response.json({ accepted: true, id: 13 }));
   try {

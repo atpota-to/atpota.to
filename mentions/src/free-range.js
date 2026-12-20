@@ -14,6 +14,8 @@
 //
 // An idea can be a plain post, a quote of someone's post, or a post with a link
 // card, and it can tag up to MAX_TAGS accounts, each shown to the operator by name.
+// A site named bare in the text (rpg.actor) links to that site once the droplet has
+// opened it, as the Bluesky composer would link it, and the operator sees which do.
 // The operator can also ask Poe to change one in the DM; Poe calls suggest_post
 // again from that DM (with `revises`), and the new version appears under its reply.
 //
@@ -28,7 +30,9 @@ import { db, nowIso } from './db.js';
 import { logger } from './logger.js';
 import { isNapping } from './nap.js';
 import * as atproto from './atproto.js';
-import { byteLength, detectHandles, detectLinks, graphemeLength, mentionFacets } from './richtext.js';
+import {
+  byteLength, detectHandles, detectLinks, findSiteNames, graphemeLength, hasSchemelessUrl, mentionFacets, siteLinkFacets,
+} from './richtext.js';
 import { checkMentions, fitPostText, nextTid, ogContent, ogImageUrl, parseConfirmation, postUrl, taggedLine } from './dispatch.js';
 import { fetchPublicPage, publicPage } from './dispatch-drafts.js';
 import { splitDmText } from './operator-dm.js';
@@ -69,6 +73,7 @@ db.exec(`
     link_title          TEXT,
     link_description    TEXT,
     mentions            TEXT,              -- JSON [{ handle, did, displayName }]: who it tags
+    site_links          TEXT,              -- JSON [host]: the bare site names in the text that link to https://<host>
     status              TEXT NOT NULL,     -- proposed|queued|sending|shown|superseded|declined|expired|confirmed|posting|posted|failed
     convo_id            TEXT,
     parts_sent          INTEGER NOT NULL DEFAULT 0,
@@ -108,6 +113,7 @@ for (const [column, type] of [['report_text', 'TEXT'], ['report_status', 'TEXT']
   ['report_attempts', 'INTEGER NOT NULL DEFAULT 0'], ['report_sent_at', 'TEXT']]) {
   try { db.exec(`ALTER TABLE free_range_wander ADD COLUMN ${column} ${type}`); } catch { /* already there */ }
 }
+try { db.exec('ALTER TABLE free_range_idea ADD COLUMN site_links TEXT'); } catch { /* already there */ }
 
 const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -118,6 +124,10 @@ const SLOT_GRACE_MS = 2 * HOUR_MS;
 const POST_MAX_GRAPHEMES = 300;
 const POST_MAX_BYTES = 3000;
 export const MAX_TAGS = 3;
+/** The most bare site names one idea checks and links; any after these stay plain text. */
+const MAX_SITE_LINKS = 6;
+/** How long a site gets to open, redirects included. Poe's tool call is waiting. */
+const SITE_CHECK_MS = 5000;
 const NOTE_MAX_GRAPHEMES = 400;
 const CALLS_PER_TURN = 12;
 const RECENT_FOR_POE = 15;
@@ -158,14 +168,18 @@ const touchIdea = (id, fields) => {
 /**
  * Why the text can't go out as Poe's post, or null. The reason goes back to Poe to fix.
  * @handles are allowed (they are looked up, and the operator sees who is tagged); links
- * in the text aren't, because a post's link needs a card, and the card is `link`.
+ * in the text aren't, because a post's link needs a card, and the card is `link`. A
+ * site's bare name is fine, and links to the site if it opens (siteLinks), but a name
+ * with a path after it is a link missing its scheme, so it is refused like one.
  */
 export function ideaTextProblem(text) {
   if (!text.trim()) return 'the post text is empty';
   const n = graphemeLength(text);
   if (n > POST_MAX_GRAPHEMES) return `the post is ${n} graphemes and a post holds ${POST_MAX_GRAPHEMES}`;
   if (byteLength(text) > POST_MAX_BYTES) return `the post is over ${POST_MAX_BYTES} bytes`;
-  if (detectLinks(text).length) return 'leave the link out of the text: give it as `link` and it goes under the post as a card';
+  if (detectLinks(text).length || hasSchemelessUrl(text)) {
+    return "leave the link out of the text: give it as `link` and it goes under the post as a card. a site's name on its own, like atproto.com, is fine and links to the site";
+  }
   if (/\*\*|__|\[[^\]]+\]\([^)]+\)|^#{1,6}\s/m.test(text)) return 'the post uses markdown, which Bluesky shows literally';
   if (new Set(detectHandles(text)).size > MAX_TAGS) return `the post tags more than ${MAX_TAGS} accounts`;
   return null;
@@ -179,6 +193,31 @@ export function postRef(link) {
   const web = /^https:\/\/(?:bsky\.app|staging\.bsky\.app)\/profile\/([^/\s?#]+)\/post\/([A-Za-z0-9._~:-]{1,512})\/?(?:[?#].*)?$/.exec(s);
   if (web) return { actor: decodeURIComponent(web[1]), rkey: web[2] };
   return null;
+}
+
+/**
+ * The bare site names in `text` that open as public https pages, in the order they
+ * appear: the hosts its post links, each to https://<host>. A name with no site
+ * behind it (an NSID, a filename) or whose site is down stays plain text. Every name
+ * is checked at once, so the slowest sets the wait. Never throws.
+ */
+export async function siteLinks(text, deps = defaultDeps) {
+  const hosts = [...new Set(findSiteNames(text).map((s) => s.host))].slice(0, MAX_SITE_LINKS);
+  const opens = await Promise.all(hosts.map(async (host) => {
+    try {
+      return (await deps.siteOpens(`https://${host}`)) === true;
+    } catch {
+      return false;
+    }
+  }));
+  return hosts.filter((_, i) => opens[i]);
+}
+
+/** The DM's line naming the site names that link, or null for none. */
+export function linkedLine(hosts) {
+  if (!hosts?.length) return null;
+  const list = hosts.length === 1 ? hosts[0] : `${hosts.slice(0, -1).join(', ')} and ${hosts.at(-1)}`;
+  return `it links ${list} to ${hosts.length === 1 ? 'its site' : 'their sites'}.`;
 }
 
 // --- Poe's suggestions, from the callback URL ------------------------------------------------
@@ -257,7 +296,7 @@ export async function handleIdeaCall(body, deps = defaultDeps) {
     .get(text, new Date(Date.now() - 30 * DAY_MS).toISOString());
   if (recent) return refused(`you already posted exactly this (idea #${recent.id})`);
 
-  const tags = await checkMentions(text, deps);
+  const [tags, links] = await Promise.all([checkMentions(text, deps), siteLinks(text, deps)]);
   if (tags.problem) return refused(tags.problem);
 
   let quote = null;
@@ -295,12 +334,13 @@ export async function handleIdeaCall(body, deps = defaultDeps) {
         .run(at, place.dm.message_id);
     }
     id = Number(db.prepare(`INSERT INTO free_range_idea (wander_id, dm_message_id, revises, operator_did, topic, text, note,
-      quote_uri, quote_cid, quote_author, quote_excerpt, link_url, link_title, link_description, mentions,
-      status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      quote_uri, quote_cid, quote_author, quote_excerpt, link_url, link_title, link_description, mentions, site_links,
+      status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       place.wander?.id ?? null, place.dm?.message_id ?? null, revised?.id ?? null, place.operatorDid, topic, text, note,
       quote?.uri ?? null, quote?.cid ?? null, quote?.author ?? null, quote?.excerpt ?? null,
       link?.url ?? null, link ? fitPostText(link.title, 200, 2000) : null, link ? fitPostText(link.description, 300, 3000) : null,
       tags.mentions.length ? JSON.stringify(tags.mentions) : null,
+      links.length ? JSON.stringify(links) : null,
       place.wander ? 'queued' : 'proposed', at, at,
     ).lastInsertRowid);
     db.exec('COMMIT');
@@ -312,6 +352,7 @@ export async function handleIdeaCall(body, deps = defaultDeps) {
   return { status: 200, body: {
     accepted: true, id, text,
     ...(tags.mentions.length ? { tags: tags.mentions.map((m) => ({ handle: m.handle, displayName: m.displayName })) } : {}),
+    ...(links.length ? { links: links.map((h) => `https://${h}`) } : {}),
     note: place.wander
       ? `suggested as idea #${id}, not posted. the operator gets it in a DM and it goes out only if they say yes.`
       : `suggested as idea #${id}, not posted. the operator sees it under your reply and it goes out only if they say yes.`,
@@ -349,7 +390,9 @@ export function ideaBlock(idea, { answer = true } = {}) {
   if (idea.link_url) lines.push(`↳ with a link card: ${idea.link_title} (${idea.link_url})`);
   const tagged = taggedLine(idea.mentions ? JSON.parse(idea.mentions) : []);
   if (tagged) lines.push(`↳ ${tagged}`);
-  if (idea.quote_uri || idea.link_url || tagged) lines.push('');
+  const linked = linkedLine(idea.site_links ? JSON.parse(idea.site_links) : []);
+  if (linked) lines.push(`↳ ${linked}`);
+  if (idea.quote_uri || idea.link_url || tagged || linked) lines.push('');
   if (idea.note) lines.push(`why: ${idea.note}`, '');
   if (answer) {
     lines.push(`reply "yes" to post it or "no" to drop it (a few words after the no help me learn what you like). ` +
@@ -459,11 +502,16 @@ export function decideIdea(id, decision, messageId, reason = null) {
     .changes > 0;
 }
 
-/** The record an idea posts as. Its tags are exactly the accounts the operator was shown. */
+/**
+ * The record an idea posts as. Its tags are exactly the accounts the operator was
+ * shown, and its links exactly the site names they were shown.
+ */
 export function ideaRecord(idea, thumb = null) {
   const mentions = idea.mentions ? JSON.parse(idea.mentions) : [];
+  const sites = idea.site_links ? JSON.parse(idea.site_links) : [];
   const record = { $type: 'app.bsky.feed.post', text: idea.text, createdAt: nowIso(), langs: ['en'] };
-  const facets = mentionFacets(idea.text, mentions);
+  const facets = mentionFacets(idea.text, mentions).concat(siteLinkFacets(idea.text, sites))
+    .sort((a, b) => a.index.byteStart - b.index.byteStart);
   if (facets.length) record.facets = facets;
   if (idea.quote_uri) {
     record.embed = { $type: 'app.bsky.embed.record', record: { uri: idea.quote_uri, cid: idea.quote_cid } };
@@ -949,6 +997,29 @@ async function pageMeta(url) {
   return { title: decode(title), description: decode(description) };
 }
 
+/**
+ * Whether a site is there: following at most three redirects, each to a public https
+ * page, it answers within SITE_CHECK_MS with anything but "not found" or a server
+ * error. A bot wall (401, 403, 429) counts, because it proves there's a site and a
+ * person gets through it; what this keeps plain is a name with no site behind it.
+ */
+export async function siteOpens(url, { fetcher = fetch } = {}) {
+  const signal = AbortSignal.timeout(SITE_CHECK_MS);
+  let at = url;
+  for (let hop = 0; hop < 4; hop++) {
+    if (!publicPage(at)) return false;
+    const res = await fetcher(at, { redirect: 'manual', signal, headers: { accept: 'text/html' } });
+    await res.body?.cancel();
+    const location = res.headers.get('location');
+    if (res.status >= 300 && res.status < 400 && location) {
+      at = new URL(location, at).href;
+      continue;
+    }
+    return res.status < 400 || [401, 403, 429].includes(res.status);
+  }
+  return false;
+}
+
 const THUMB_MAX_BYTES = 950 * 1000;
 
 /** The page's og:image, uploaded as a blob for the card. Throws when there isn't a usable one. */
@@ -982,6 +1053,7 @@ export const defaultDeps = {
   getPost,
   postCounts,
   pageMeta,
+  siteOpens: (url) => siteOpens(url),
   linkThumb,
   resolveMentions: (handles) => atproto.profilesByHandle(handles),
   createPost: (record, rkey) => atproto.createPost(record, { rkey }),

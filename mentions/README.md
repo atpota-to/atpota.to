@@ -1202,10 +1202,14 @@ until an operator says yes.
    the callback URL as `{ wanderId, freeRangeIdea }` and is checked here: it fits a
    post, has no links or markdown in its text, tags at most three accounts (each
    looked up), and quotes a post that exists or links a public https page, not both.
-   A failed check goes back to Poe with the reason.
+   A failed check goes back to Poe with the reason. A site named bare in the text
+   (`rpg.actor`) is opened, and if it answers it links to `https://rpg.actor`, the
+   way the Bluesky composer links one. A name that doesn't open, like an NSID
+   (`app.bsky.feed.post` ends in a real TLD), stays plain text. Replies never link
+   bare names; see `src/richtext.js`.
 3. Each idea is DMed to the operator on its own, numbered (`idea #12`), with exactly
-   what would go out: the text, the quoted post, the link card, who it tags, and
-   Poe's note on why.
+   what would go out: the text, the quoted post, the link card, who it tags, which
+   site names link, and Poe's note on why.
 4. The operator answers `yes` or `no` (a bare answer counts only when the idea was
    the last thing Poe said; otherwise `yes 12` / `no 12`). `no, <why>` keeps the why,
    and Poe hears it next time. Anything else goes to Poe as a normal DM: asked to
