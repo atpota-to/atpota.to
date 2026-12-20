@@ -305,7 +305,9 @@ or by another account under its domain (Germ's come from lexicon.germnetwork.com
 that a crowd writes its records, and that it isn't labeled. Nobody
 else can be tagged: an @handle that isn't on that list stops the post, so name every
 other app without the @ (`tangled.org`, not `@tangled.org`). No `tagging` in the
-moment means nobody to tag today.
+moment means nobody to tag today. An app named without the @ becomes a link to its
+site when the station has checked it the same way, so you never need to write its
+address.
 
 What the station can't check is whether an account is an app or a person. Plenty of
 people use their own domain as their handle and write their own records under it. So

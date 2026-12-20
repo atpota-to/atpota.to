@@ -23,11 +23,12 @@ import { db, isDenied, nowIso } from './db.js';
 import { logger } from './logger.js';
 import { profilesByHandle } from './atproto.js';
 import { isNapping } from './nap.js';
-import { faceRules } from './richtext.js';
+import { faceRules, findSiteNames } from './richtext.js';
+import { siteOpens } from './public-web.js';
 import { buildAnnouncement, defaultDeps as dispatchDeps, nextTid, ogContent, postUrl } from './dispatch.js';
 import {
-  MOMENT_KINDS, WEATHER_PAGES, appAccountProblem, askGate, cardAppOf, dueMoments, enoughAccounts, evaluateWeatherDraft, isSkip, lexiconAuthority,
-  maxTags, perSecond, pickMoment, postGate, skipCode, weatherPageOf, weatherPageUrl,
+  MOMENT_KINDS, WEATHER_PAGES, appAccountProblem, appLinkable, askGate, cardAppOf, dueMoments, enoughAccounts, evaluateWeatherDraft, isSkip,
+  lexiconAuthority, linkApps, maxTags, perSecond, pickMoment, postGate, skipCode, weatherPageOf, weatherPageUrl,
 } from './gates/weather.js';
 
 db.exec(`
@@ -58,8 +59,10 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS weather_post_created_idx ON weather_post(created_at);
   CREATE INDEX IF NOT EXISTS weather_post_status_idx ON weather_post(status);
 `);
-// Added after the table shipped; harmless when they already exist.
-for (const column of ['page', 'tag_accounts', 'tagged', 'app', 'skip_code']) {
+// Added after the table shipped; harmless when they already exist. link_apps is the
+// apps whose names a post may link, checked when Poe was asked (JSON [{ domain, did }]),
+// and linked the ones it did link (JSON [domain]).
+for (const column of ['page', 'tag_accounts', 'tagged', 'app', 'skip_code', 'link_apps', 'linked']) {
   try { db.exec(`ALTER TABLE weather_post ADD COLUMN ${column} TEXT`); }
   catch { /* column already present */ }
 }
@@ -359,61 +362,96 @@ function taggedRecently(did, nowMs, g) {
 }
 
 /**
- * The accounts a post about this moment may tag: [{ handle, did, displayName }],
- * each an app's own account that passed appAccountProblem. Never throws: a lookup
- * that fails leaves the post with nobody to tag, and the moment goes out as before.
+ * The apps a post about this moment might name, each looked up and checked against
+ * appAccountProblem: [{ app, profile, problem }]. Throws when a lookup fails.
  */
-export async function appAccountsFor(facts, { nowMs = Date.now(), deps = defaultDeps, g = gates() } = {}) {
-  if (!maxTags(g)) return [];
-  try {
-    const history = await fetchJson(`${config.weather.apiBase}/weather-history?range=day`, deps.fetcher)
-      .then(parseHistoryApps)
-      .catch((err) => {
-        logger.warn('weather history unavailable for app accounts', { error: err.message });
-        return [];
-      });
-    const apps = appsNamed(facts, history).filter((a) => enoughAccounts(a, g) && a.collections.length).slice(0, 25);
-    if (!apps.length) return [];
-    const profiles = await deps.profilesByHandle(apps.map((a) => a.domain));
-    const looked = await Promise.all(apps.map(async (app) => {
-      const profile = profiles.get(app.domain) ?? null;
-      // DNS only for an app that has an account by its name. A lookup that fails is
-      // null, and an app whose namespace can't be read isn't offered.
-      const authorities = profile?.handle === app.domain
-        ? new Map(await Promise.all(app.collections.map(async (c) =>
-          [c, await deps.lexiconDids(lexiconAuthority(c)).catch(() => null)])))
-        : null;
-      return { app, profile, authorities };
-    }));
-    // An app that publishes its lexicons from a second account (lexicon.germnetwork.com
-    // for germnetwork.com): that account's handle, for the DIDs named in the app's own
-    // zone only, the one place appAccountProblem lets a second account count. Usually
-    // nobody, so no call; a failed one leaves those apps not offered, as before.
-    const seconds = [...new Set(looked.flatMap(({ app, profile, authorities }) => [...(authorities ?? [])]
-      .filter(([c]) => lexiconAuthority(c) === app.domain)
-      .flatMap(([, dids]) => dids ?? [])
-      .filter((did) => did !== profile.did)))].slice(0, 25);
-    const handles = seconds.length
-      ? await deps.handlesByDid(seconds).catch((err) => {
-        logger.warn('lexicon accounts not looked up; apps that publish from one are not offered', { error: err.message });
-        return new Map();
-      })
-      : new Map();
-    const ctx = {
-      gates: g, botDid: config.botDid, isDenied, taggedRecently: (did) => taggedRecently(did, nowMs, g),
-      handleOf: (did) => handles.get(did) ?? null,
-    };
-    const checked = looked.map(({ app, profile, authorities }) =>
-      ({ app, profile, problem: appAccountProblem(app, profile, authorities, ctx) }));
-    for (const { app, profile, problem } of checked) {
-      if (problem && profile) logger.debug('app account not offered for tagging', { app: app.domain, problem });
-    }
-    return checked.filter((c) => !c.problem).slice(0, MAX_OFFERED)
-      .map(({ profile }) => ({ handle: profile.handle, did: profile.did, displayName: profile.displayName }));
-  } catch (err) {
-    logger.warn('app accounts not looked up; the post tags nobody', { error: err.message });
-    return [];
+async function checkedApps(facts, { nowMs, deps, g }) {
+  const history = await fetchJson(`${config.weather.apiBase}/weather-history?range=day`, deps.fetcher)
+    .then(parseHistoryApps)
+    .catch((err) => {
+      logger.warn('weather history unavailable for app accounts', { error: err.message });
+      return [];
+    });
+  const apps = appsNamed(facts, history).filter((a) => enoughAccounts(a, g) && a.collections.length).slice(0, 25);
+  if (!apps.length) return [];
+  const profiles = await deps.profilesByHandle(apps.map((a) => a.domain));
+  const looked = await Promise.all(apps.map(async (app) => {
+    const profile = profiles.get(app.domain) ?? null;
+    // DNS only for an app that has an account by its name. A lookup that fails is
+    // null, and an app whose namespace can't be read isn't offered.
+    const authorities = profile?.handle === app.domain
+      ? new Map(await Promise.all(app.collections.map(async (c) =>
+        [c, await deps.lexiconDids(lexiconAuthority(c)).catch(() => null)])))
+      : null;
+    return { app, profile, authorities };
+  }));
+  // An app that publishes its lexicons from a second account (lexicon.germnetwork.com
+  // for germnetwork.com): that account's handle, for the DIDs named in the app's own
+  // zone only, the one place appAccountProblem lets a second account count. Usually
+  // nobody, so no call; a failed one leaves those apps not offered, as before.
+  const seconds = [...new Set(looked.flatMap(({ app, profile, authorities }) => [...(authorities ?? [])]
+    .filter(([c]) => lexiconAuthority(c) === app.domain)
+    .flatMap(([, dids]) => dids ?? [])
+    .filter((did) => did !== profile.did)))].slice(0, 25);
+  const handles = seconds.length
+    ? await deps.handlesByDid(seconds).catch((err) => {
+      logger.warn('lexicon accounts not looked up; apps that publish from one are not offered', { error: err.message });
+      return new Map();
+    })
+    : new Map();
+  const ctx = {
+    gates: g, botDid: config.botDid, isDenied, taggedRecently: (did) => taggedRecently(did, nowMs, g),
+    handleOf: (did) => handles.get(did) ?? null,
+  };
+  const checked = looked.map(({ app, profile, authorities }) =>
+    ({ app, profile, problem: appAccountProblem(app, profile, authorities, ctx) }));
+  for (const { app, profile, problem } of checked) {
+    if (problem && profile) logger.debug('app account not offered for tagging', { app: app.domain, problem });
   }
+  return checked;
+}
+
+/**
+ * What a post about this moment may do with the apps it names, settled before Poe is
+ * asked: `accounts` it may tag ([{ handle, did, displayName }], each an app's own account
+ * that passed appAccountProblem) and `links`, the apps whose names link to their sites
+ * ([{ domain, did }]: appLinkable, and the site answered). Never throws: a lookup that
+ * fails leaves the post with nobody to tag and no name to link, and the moment goes to
+ * Poe as before.
+ */
+export async function appsFor(facts, { nowMs = Date.now(), deps = defaultDeps, g = gates() } = {}) {
+  const tagging = maxTags(g) > 0;
+  const linking = linkApps(g);
+  if (!tagging && !linking) return { accounts: [], links: [] };
+  let checked;
+  try {
+    checked = await checkedApps(facts, { nowMs, deps, g });
+  } catch (err) {
+    logger.warn('app accounts not looked up; the post tags nobody and links no app', { error: err.message });
+    return { accounts: [], links: [] };
+  }
+  const accounts = tagging
+    ? checked.filter((c) => !c.problem).slice(0, MAX_OFFERED)
+      .map(({ profile }) => ({ handle: profile.handle, did: profile.did, displayName: profile.displayName }))
+    : [];
+  const vetted = linking ? checked.filter((c) => appLinkable(c.problem)) : [];
+  const answered = await Promise.all(vetted.map(async ({ app }) => {
+    try {
+      return (await deps.siteOpens(`https://${app.domain}`)) === true;
+    } catch {
+      return false;
+    }
+  }));
+  for (const [i, { app }] of vetted.entries()) {
+    if (!answered[i]) logger.debug('app name not linked: its site did not answer', { app: app.domain });
+  }
+  const links = vetted.filter((_, i) => answered[i]).map(({ app, profile }) => ({ domain: app.domain, did: profile.did }));
+  return { accounts, links };
+}
+
+/** The accounts a post about this moment may tag: appsFor's `accounts`, with no site checked. */
+export async function appAccountsFor(facts, { nowMs = Date.now(), deps = defaultDeps, g = gates() } = {}) {
+  return (await appsFor(facts, { nowMs, deps, g: { ...g, weatherLinkApps: false } })).accounts;
 }
 
 // --- state --------------------------------------------------------------------
@@ -483,11 +521,13 @@ export const defaultDeps = {
   uploadBlob: dispatchDeps.uploadBlob,
   createPost: dispatchDeps.createPost,
   getOwnPost: dispatchDeps.getOwnPost,
-  // the apps' own accounts (appAccountsFor)
+  // the apps' own accounts (appsFor)
   profilesByHandle: (handles) => profilesByHandle(handles),
   lexiconDids,
   // getProfiles takes DIDs as well as handles, and leaves out a handle that doesn't verify
   handlesByDid: async (dids) => new Map([...(await profilesByHandle(dids)).values()].map((p) => [p.did, p.handle])),
+  // whether a vetted app's site answers, before its name may link (appsFor)
+  siteOpens: (url) => siteOpens(url),
 };
 
 // --- the card as the moment saw it ------------------------------------------------
@@ -588,15 +628,17 @@ export async function weatherTick({ nowMs = Date.now(), deps = defaultDeps } = {
   const facts = factsFor(moment, reading, almanac, g);
   // The accounts it may tag, checked now: Poe is shown their handles and names, and
   // the post can tag only those DIDs, so a handle that moves before it posts can't
-  // change who is tagged.
-  const accounts = await appAccountsFor(facts, { nowMs, deps, g });
+  // change who is tagged. The apps whose names it may link are checked in the same
+  // lookup; Poe isn't told which, since a name it writes bare links or doesn't
+  // whatever it says.
+  const { accounts, links } = await appsFor(facts, { nowMs, deps, g });
   if (accounts.length) {
     facts.tagging = { upTo: maxTags(g), accounts: accounts.map(({ handle, displayName }) => ({ handle, displayName })) };
   }
   const at = new Date(nowMs).toISOString();
-  const id = Number(db.prepare(`INSERT INTO weather_post (kind, subject, facts, tag_accounts, status, created_at, updated_at)
-    VALUES (?, ?, ?, ?, 'dispatched', ?, ?)`).run(moment.kind, moment.subject, JSON.stringify(facts),
-    accounts.length ? JSON.stringify(accounts) : null, at, at).lastInsertRowid);
+  const id = Number(db.prepare(`INSERT INTO weather_post (kind, subject, facts, tag_accounts, link_apps, status, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, 'dispatched', ?, ?)`).run(moment.kind, moment.subject, JSON.stringify(facts),
+    accounts.length ? JSON.stringify(accounts) : null, links.length ? JSON.stringify(links) : null, at, at).lastInsertRowid);
   // the card first, as the sky is now, before Poe takes its few minutes to write
   await captureCard(id, at, moment, nowMs, deps);
   // `earlier` only when there is some, so a moment with none is the one the agent always took.
@@ -656,11 +698,21 @@ function offeredAccounts(row) {
   }
 }
 
+/** The apps whose names a moment's post may link, as they were checked when Poe was asked. */
+function offeredLinks(row) {
+  try {
+    const list = JSON.parse(row.link_apps ?? '[]');
+    return Array.isArray(list) ? list.filter((a) => typeof a?.domain === 'string' && typeof a?.did === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Gate a stored draft and, when allowed, post it. Never throws; each outcome is
  * the row's status. Safe to call twice: only a `drafted` row is processed. A post
  * tags only the app accounts the moment offered (`tag_accounts`), at the DIDs they
- * were checked at.
+ * were checked at, and links only the app names it was cleared to (`link_apps`).
  */
 export async function handleWeatherDraft(id, deps = defaultDeps) {
   const row = getRow(id);
@@ -693,9 +745,15 @@ export async function handleWeatherDraft(id, deps = defaultDeps) {
   const mentions = (verdict.mentions ?? []).filter((m) => !isDenied(m.did));
   const tagged = mentions.length ? JSON.stringify(mentions) : null;
   if (mentions.length) log.tags = mentions.map((m) => m.handle);
+  // The same for the apps whose names link: those cleared when Poe was asked, that the
+  // text names bare, less any whose account has opted out since.
+  const linkable = offeredLinks(row).filter((l) => !isDenied(l.did)).map((l) => l.domain);
+  const named = [...new Set(findSiteNames(text).map((s) => s.host))].filter((h) => linkable.includes(h));
+  const linked = named.length ? JSON.stringify(named) : null;
+  if (named.length) log.links = named;
 
   if (config.weather.mode !== 'post' || config.stage < 4) {
-    if (!finish(id, 'held', { gate: 'draft_mode', post_text: text, tagged }, 'drafted')) return;
+    if (!finish(id, 'held', { gate: 'draft_mode', post_text: text, tagged, linked }, 'drafted')) return;
     logger.info('weather draft held (WEATHER_POSTS is not post, or stage < 4)', { ...log, draft: text });
     return;
   }
@@ -738,8 +796,8 @@ export async function handleWeatherDraft(id, deps = defaultDeps) {
 
   // The key first, so a post whose fate a crash leaves unknown is found, not repeated.
   const rkey = nextTid();
-  if (!db.prepare(`UPDATE weather_post SET status = 'posting', post_rkey = ?, post_text = ?, tagged = ?, updated_at = ?
-    WHERE id = ? AND status = 'drafted'`).run(rkey, text, tagged, nowIso(), id).changes) return;
+  if (!db.prepare(`UPDATE weather_post SET status = 'posting', post_rkey = ?, post_text = ?, tagged = ?, linked = ?, updated_at = ?
+    WHERE id = ? AND status = 'drafted'`).run(rkey, text, tagged, linked, nowIso(), id).changes) return;
 
   // The page only for the card's words; its image is never used (WEATHER_CARD).
   const pageUrl = weatherPageUrl(page);
@@ -757,6 +815,7 @@ export async function handleWeatherDraft(id, deps = defaultDeps) {
     description: (html && ogContent(html, 'og:description')) || CARD_DESCRIPTION,
     thumb,
     mentions,
+    siteLinks: named,
   });
   try {
     const res = await deps.createPost(record, rkey);

@@ -4,12 +4,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { config, GATE_DEFAULTS } from '../src/config.js';
 import { db } from '../src/db.js';
 import {
-  WEATHER_PAGE, WEATHER_PAGES, appAccountProblem, askGate, cardAppOf, dueMoments, evaluateWeatherDraft, isSkip, lexiconAuthority, pickMoment,
-  postGate, skipCode, weatherPageUrl,
+  WEATHER_PAGE, WEATHER_PAGES, appAccountProblem, appLinkable, askGate, cardAppOf, dueMoments, evaluateWeatherDraft, isSkip, lexiconAuthority,
+  pickMoment, postGate, skipCode, weatherPageUrl,
 } from '../src/gates/weather.js';
 import {
   parseReading, parseAlmanac, factsFor, weatherTick, receiveWeatherDraft, handleWeatherDraft, freshCardUrl, cardDesign, appOf, CARD_WAIT_MS,
-  parseHistoryApps, appsNamed, appAccountsFor, pastPosts, RECENT_POSTS, EARLIER_DAYS, EARLIER_POSTS,
+  parseHistoryApps, appsNamed, appAccountsFor, appsFor, pastPosts, RECENT_POSTS, EARLIER_DAYS, EARLIER_POSTS,
 } from '../src/weather-posts.js';
 import { deny } from '../src/db.js';
 
@@ -268,9 +268,12 @@ test('the draft gates: one post, no handles, no link but the weather report and 
 
 function fakeWorld({
   atmosphereBody = atmosphere(), almanacBodyValue = almanacBody({ newApps: [] }), agentStatus = 202,
-  historyBody = null, profiles = [], lexicon = {},
+  historyBody = null, profiles = [], lexicon = {}, sites = [],
 } = {}) {
-  const w = { dispatched: [], posts: [], uploads: [], fetched: [], cards: [], cardDown: false, profileLookups: [], dnsLookups: [], didLookups: [] };
+  const w = {
+    dispatched: [], posts: [], uploads: [], fetched: [], cards: [], cardDown: false, profileLookups: [], dnsLookups: [], didLookups: [],
+    siteChecks: [],
+  };
   w.deps = {
     fetcher: async (url, init) => {
       const u = String(url);
@@ -318,6 +321,11 @@ function fakeWorld({
     handlesByDid: async (dids) => {
       w.didLookups.push(dids);
       return new Map(profiles.filter((p) => dids.includes(p.did)).map((p) => [p.did, p.handle]));
+    },
+    // the apps' sites: none answers unless a test says so
+    siteOpens: async (url) => {
+      w.siteChecks.push(url);
+      return sites.includes(url);
     },
   };
   return w;
@@ -999,9 +1007,10 @@ test('when the accounts can\'t be looked up the moment goes to Poe anyway, with 
     { lexiconDids: async () => { throw new Error('queryTxt ETIMEOUT'); } },
   ]) {
     clear();
-    const w = fakeWorld({ historyBody: dayHistory(), profiles: [COSMIK], lexicon: LEXICON });
+    const w = fakeWorld({ historyBody: dayHistory(), profiles: [COSMIK], lexicon: LEXICON, sites: ['https://cosmik.network'] });
     Object.assign(w.deps, broken);
     const { asked } = await weatherTick({ nowMs: NOW, deps: w.deps });
+    assert.equal(db.prepare('SELECT link_apps FROM weather_post WHERE id = ?').get(asked.id).link_apps, null, 'and no name to link');
     assert.ok(asked, 'still asked');
     assert.equal(w.dispatched.at(-1).body.facts.tagging, undefined);
     assert.equal(db.prepare('SELECT tag_accounts FROM weather_post WHERE id = ?').get(asked.id).tag_accounts, null);
@@ -1062,4 +1071,130 @@ test('an app whose lexicons come from a second account is offered after one hand
   const plain = fakeWorld({ historyBody: dayHistory(), profiles: [COSMIK, TANGLED], lexicon: LEXICON });
   await appAccountsFor({}, { nowMs: NOW, deps: plain.deps, g });
   assert.deepEqual(plain.didLookups, []);
+});
+
+// --- linking an app's name ------------------------------------------------------------
+
+/** The sites that answer in these tests: the two apps', and the person's own. */
+const SITES = ['https://cosmik.network', 'https://tangled.org', 'https://alice.example'];
+const stored = (id) => db.prepare('SELECT * FROM weather_post WHERE id = ?').get(id);
+
+test('a name may link only when its app passed every tagging check but the cooldown', () => {
+  assert.equal(appLinkable(null), true);
+  assert.equal(appLinkable('tagged_recently'), true);
+  for (const problem of ['few_accounts', 'no_account', 'no_name', 'pronouns', 'labeled', 'lexicon_unknown', 'no_lexicon',
+    'not_lexicon_authority', 'self', 'opted_out']) {
+    assert.equal(appLinkable(problem), false, problem);
+  }
+  // The cooldown is the last check, so an app that fails it passed all the others:
+  // one that opted out and was tagged this week says it opted out.
+  const app = { domain: 'cosmik.network', collections: ['network.cosmik.card'], accounts: 49 };
+  const authorities = new Map([['network.cosmik.card', [COSMIK.did]]]);
+  const ctx = { gates: g, botDid: POE, isDenied: () => true, taggedRecently: () => true, handleOf: () => null };
+  assert.equal(appAccountProblem(app, COSMIK, authorities, ctx), 'opted_out');
+  assert.equal(appAccountProblem(app, COSMIK, authorities, { ...ctx, isDenied: () => false }), 'tagged_recently');
+});
+
+test('REGRESSION 2026-12-18: a weather post links an app it names bare, once the app passed the tagging checks and its site answered', async () => {
+  // "🎧 rocksky.app scrobbles are up 18%" went out as plain words, beside a tagged @teal.fm.
+  clear();
+  db.prepare('DELETE FROM denylist').run();
+  const w = fakeWorld({ historyBody: dayHistory(), profiles: [COSMIK, TANGLED, PERSON], lexicon: LEXICON, sites: SITES });
+  const { asked } = await weatherTick({ nowMs: NOW, deps: w.deps });
+  assert.deepEqual(JSON.parse(stored(asked.id).link_apps), [
+    { domain: 'cosmik.network', did: COSMIK.did },
+    { domain: 'tangled.org', did: TANGLED.did },
+  ], "not the person, though their site answers; not one account's batch; not a name that isn't a domain");
+  assert.deepEqual(w.siteChecks, ['https://cosmik.network', 'https://tangled.org'], 'only vetted apps are opened');
+  assert.equal(w.dispatched.at(-1).body.facts.linking, undefined, "Poe isn't told which names link");
+
+  const text = '49 accounts filled @cosmik.network with cards, and tangled.org drew 979. alice.example and rocksky.app were busy too';
+  receiveWeatherDraft({ key: 'link:1', momentId: `wx-${asked.id}`, text });
+  await handleWeatherDraft(asked.id, w.deps);
+  assert.equal(w.posts.length, 1);
+  const { record } = w.posts[0];
+  const slice = (f) => Buffer.from(record.text).subarray(f.index.byteStart, f.index.byteEnd).toString();
+  assert.deepEqual(record.facets.map((f) => [slice(f), f.features[0].$type, f.features[0].did ?? f.features[0].uri]), [
+    ['@cosmik.network', 'app.bsky.richtext.facet#mention', COSMIK.did],
+    ['tangled.org', 'app.bsky.richtext.facet#link', 'https://tangled.org'],
+  ], 'a tagged app is a mention, a vetted bare name a link, and every other name plain text');
+  assert.equal(record.embed.external.uri, WEATHER_PAGE, 'the card still links the report');
+  assert.deepEqual(JSON.parse(stored(asked.id).linked), ['tangled.org']);
+});
+
+test("a vetted name stays plain when its site doesn't answer, or with weatherLinkApps false; tagging doesn't change", async () => {
+  clear();
+  db.prepare('DELETE FROM denylist').run();
+  const down = fakeWorld({ historyBody: dayHistory(), profiles: [COSMIK, TANGLED], lexicon: LEXICON, sites: ['https://cosmik.network'] });
+  const { asked } = await weatherTick({ nowMs: NOW, deps: down.deps });
+  assert.deepEqual(JSON.parse(stored(asked.id).link_apps).map((a) => a.domain), ['cosmik.network']);
+  receiveWeatherDraft({ key: 'link:2', momentId: `wx-${asked.id}`, text: 'tangled.org drew 979 accounts today' });
+  await handleWeatherDraft(asked.id, down.deps);
+  assert.equal(down.posts.length, 1);
+  assert.equal(down.posts[0].record.facets, undefined);
+  assert.equal(stored(asked.id).linked, null);
+
+  const w = fakeWorld({ historyBody: dayHistory(), profiles: [COSMIK, TANGLED], lexicon: LEXICON, sites: SITES });
+  const off = await appsFor({}, { nowMs: NOW, deps: w.deps, g: { ...g, weatherLinkApps: false } });
+  assert.deepEqual(off.links, []);
+  assert.deepEqual(off.accounts.map((a) => a.handle), ['cosmik.network', 'tangled.org']);
+  assert.deepEqual(w.siteChecks, [], 'no site is opened when links are off');
+  // and the other way round: with tagging off, the names still link
+  const untagged = await appsFor({}, { nowMs: NOW, deps: w.deps, g: { ...g, weatherMaxTags: 0 } });
+  assert.deepEqual(untagged.accounts, []);
+  assert.deepEqual(untagged.links.map((l) => l.domain), ['cosmik.network', 'tangled.org']);
+  // appAccountsFor is the tags alone, and opens no site
+  w.siteChecks.length = 0;
+  assert.deepEqual((await appAccountsFor({}, { nowMs: NOW, deps: w.deps, g })).map((a) => a.handle), ['cosmik.network', 'tangled.org']);
+  assert.deepEqual(w.siteChecks, []);
+});
+
+test('an app tagged this week is not offered for tagging, but its name still links', async () => {
+  clear();
+  db.prepare('DELETE FROM denylist').run();
+  const at = new Date(NOW).toISOString();
+  db.prepare(`INSERT INTO weather_post (kind, subject, facts, status, tagged, posted_at, created_at, updated_at)
+    VALUES ('daily', '2026-10-21', '{}', 'posted', ?, ?, ?, ?)`)
+    .run(JSON.stringify([{ handle: COSMIK.handle, did: COSMIK.did, displayName: COSMIK.displayName }]), at, at, at);
+  const w = fakeWorld({ historyBody: dayHistory(), profiles: [COSMIK], lexicon: LEXICON, sites: SITES });
+  const { accounts, links } = await appsFor({}, { nowMs: NOW + 3 * 3_600_000, deps: w.deps, g });
+  assert.deepEqual(accounts, []);
+  assert.deepEqual(links, [{ domain: 'cosmik.network', did: COSMIK.did }]);
+});
+
+test('an app whose account opts out between the ask and the post is not linked, nor offered again', async () => {
+  clear();
+  db.prepare('DELETE FROM denylist').run();
+  const w = fakeWorld({ historyBody: dayHistory(), profiles: [TANGLED], lexicon: LEXICON, sites: SITES });
+  const { asked } = await weatherTick({ nowMs: NOW, deps: w.deps });
+  assert.deepEqual(JSON.parse(stored(asked.id).link_apps).map((a) => a.domain), ['tangled.org']);
+  deny(TANGLED.did, 'opt_out', 'test');
+  try {
+    receiveWeatherDraft({ key: 'link:3', momentId: `wx-${asked.id}`, text: 'tangled.org drew 979 accounts today' });
+    await handleWeatherDraft(asked.id, w.deps);
+    assert.equal(w.posts.length, 1);
+    assert.equal(w.posts[0].record.facets, undefined);
+    assert.equal(stored(asked.id).linked, null);
+    assert.deepEqual((await appsFor({}, { nowMs: NOW, deps: w.deps, g })).links, []);
+  } finally {
+    db.prepare('DELETE FROM denylist').run();
+  }
+});
+
+test('a held draft records what it would have linked', async () => {
+  clear();
+  db.prepare('DELETE FROM denylist').run();
+  const mode = config.weather.mode;
+  config.weather.mode = 'draft';
+  try {
+    const w = fakeWorld({ historyBody: dayHistory(), profiles: [TANGLED], lexicon: LEXICON, sites: SITES });
+    const { asked } = await weatherTick({ nowMs: NOW, deps: w.deps });
+    receiveWeatherDraft({ key: 'link:4', momentId: `wx-${asked.id}`, text: 'tangled.org drew 979 accounts today' });
+    await handleWeatherDraft(asked.id, w.deps);
+    assert.equal(w.posts.length, 0);
+    assert.equal(stored(asked.id).status, 'held');
+    assert.deepEqual(JSON.parse(stored(asked.id).linked), ['tangled.org']);
+  } finally {
+    config.weather.mode = mode;
+  }
 });

@@ -31,6 +31,8 @@ for (const r of rows) {
   const handles = (json) => (json ? JSON.parse(json).map((a) => `@${a.handle}`).join(', ') : '');
   if (r.tag_accounts) console.log(`  ${dim('could  ')} tag ${handles(r.tag_accounts)}`);
   if (r.tagged) console.log(`  ${dim('tagged ')} ${handles(r.tagged)}`);
+  if (r.link_apps) console.log(`  ${dim('could  ')} link ${JSON.parse(r.link_apps).map((a) => a.domain).join(', ')}`);
+  if (r.linked) console.log(`  ${dim('linked ')} ${JSON.parse(r.linked).join(', ')}`);
   if (r.detail) console.log(`  ${dim('detail ')} ${r.detail}`);
   if (r.post_uri) console.log(`  ${dim('link   ')} ${r.post_uri}`);
   console.log('');

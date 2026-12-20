@@ -19,7 +19,7 @@ import { config, isAdmin, killSwitchEngaged, DISPATCH_PAGE_BASES } from './confi
 import { db, nowIso } from './db.js';
 import { logger } from './logger.js';
 import * as atproto from './atproto.js';
-import { detectLinks, detectHandles, mentionFacets, graphemeLength, byteLength } from './richtext.js';
+import { detectLinks, detectHandles, mentionFacets, siteLinkFacets, graphemeLength, byteLength } from './richtext.js';
 import { isNapping } from './nap.js';
 
 db.exec(`
@@ -227,8 +227,13 @@ export function pageUrls(rkey) {
  * The announcement post. The issue's own pages are the only links, and the
  * accounts in `mentions` ([{ handle, did }], the ones the operator saw it tag)
  * the only mentions: any other link or @handle in the text stays plain text.
+ * `siteLinks` ([host]) are bare site names the caller has vetted, each linked to
+ * https://<host> where the text names it; a weather post passes the apps it may
+ * link, and an announcement none.
  */
-export function buildAnnouncement({ text, pageUrl, associatedRefs = null, alsoLinks = [], mentions = [], title, description, thumb = null }) {
+export function buildAnnouncement({
+  text, pageUrl, associatedRefs = null, alsoLinks = [], mentions = [], siteLinks = [], title, description, thumb = null,
+}) {
   const linkable = new Set([pageUrl, ...alsoLinks]);
   const facets = detectLinks(text)
     .filter((l) => linkable.has(l.uri.replace(/\/+$/, '')))
@@ -237,6 +242,7 @@ export function buildAnnouncement({ text, pageUrl, associatedRefs = null, alsoLi
       features: [{ $type: 'app.bsky.richtext.facet#link', uri: l.uri }],
     }))
     .concat(mentionFacets(text, mentions))
+    .concat(siteLinkFacets(text, siteLinks))
     .sort((a, b) => a.index.byteStart - b.index.byteStart);
   const record = {
     $type: 'app.bsky.feed.post',

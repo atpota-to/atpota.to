@@ -4,9 +4,9 @@ import { config } from '../src/config.js';
 import { db } from '../src/db.js';
 import { baseline, pollOperatorDms, receiveDraft } from '../src/operator-dm.js';
 import {
-  dueSlot, emptyReport, freeRangeMode, getIdea, handleIdeaCall, ideaRecord, ideaTextProblem, localInstant, localParts,
+  dueSlot, emptyReport, freeRangeMode, getIdea, handleIdeaCall, ideaRecord, ideaTextProblem, linkedLine, localInstant, localParts,
   parseIdeaAnswer, parseModeCommand, parseWanderCommand, planWanders, postRef, receiveWanderDone, recentForPoe, sendIdeas,
-  switchOnOnce, tick,
+  siteLinks, switchOnOnce, tick,
 } from '../src/free-range.js';
 import { widenGuidanceForFreeRange } from '../src/db.js';
 
@@ -37,9 +37,12 @@ const dm = (text) => {
     sentAt: new Date(last).toISOString() };
 };
 
+// The sites that answer in these tests. Anything else doesn't, and slow.example throws.
+const SITES = ['https://rpg.actor', 'https://witchsky.app', 'https://mu.social', 'https://atproto.com'];
+
 /** Poe's account, the AppView, the web, and the agent, as a free-range tick sees them. */
 function world({ now = Date.parse('2026-12-04T15:10:00Z'), agentStatus = 202 } = {}) {
-  const w = { asks: [], created: [], dms: [], now };
+  const w = { asks: [], created: [], dms: [], opened: [], now };
   w.deps = {
     now: () => w.now,
     askAgent: async (body) => { w.asks.push(body); return agentStatus; },
@@ -48,6 +51,11 @@ function world({ now = Date.parse('2026-12-04T15:10:00Z'), agentStatus = 202 } =
       : null),
     postCounts: async (uris) => new Map(uris.map((u) => [u, { likes: 7, reposts: 1, replies: 2, quotes: 0 }])),
     pageMeta: async () => ({ title: 'The AT Protocol', description: 'a protocol for social apps' }),
+    siteOpens: async (url) => {
+      w.opened.push(url);
+      if (url === 'https://slow.example') throw new Error('timed out');
+      return SITES.includes(url);
+    },
     linkThumb: async () => ({ $type: 'blob', ref: { $link: 'bafythumb' }, mimeType: 'image/png', size: 3 }),
     resolveMentions: async (handles) => new Map(handles.filter((h) => h === 'aturi.to')
       .map((h) => [h, { did: 'did:plc:aturiaturiaturiaturiatu', displayName: 'Aturi' }])),
@@ -106,6 +114,8 @@ test('an idea fits a post, with no links in its text and at most three tags', ()
   assert.match(ideaTextProblem(''), /empty/);
   assert.match(ideaTextProblem('a'.repeat(301)), /graphemes/);
   assert.match(ideaTextProblem('look https://atproto.com'), /give it as `link`/);
+  assert.match(ideaTextProblem('look github.com/bluesky-social'), /give it as `link`/, 'a link without its scheme is still a link');
+  assert.equal(ideaTextProblem('witchsky.app gives a witchy hat'), null, "a site's bare name is fine");
   assert.match(ideaTextProblem('**wow**'), /markdown/);
   assert.match(ideaTextProblem('@a.com @b.com @c.com @d.com hi'), /more than 3/);
   assert.equal(ideaTextProblem('thanks @aturi.to'), null);
@@ -263,6 +273,62 @@ test('a wander: Poe looks around, suggests, each idea is DMed, and only a yes po
   assert.deepEqual(recent.map((r) => [r.id, r.outcome]), [[link.body.id, 'posted'], [quote.body.id, 'declined']]);
   assert.deepEqual(recent[0].engagement, { likes: 7, reposts: 1, replies: 2, quotes: 0 });
   assert.equal(recent[1].operatorSaid, "it reads like it's laughing at them");
+});
+
+// The wander post from 2026-12-20 that went out with rpg.actor, witchsky.app and mu.social as plain words.
+const WANDER_POST = "any atproto app can dress your rpg.actor sprite: it writes a give record and you accept the item. "
+  + "witchsky.app gives a witchy hat, mu.social's advent calendar a snow suit. a book app could hand out reading glasses at your 50th book.";
+
+test('REGRESSION 2026-12-20: site names in an idea link to their sites, the operator sees which, and a yes posts them', async () => {
+  reset();
+  const w = world();
+  const c = conversation(w.deps);
+  await tick(w.deps);
+  const wanderId = w.asks[0].wanderId;
+
+  const res = await suggest(wanderId, { text: WANDER_POST, topic: 'an idea' }, w.deps);
+  assert.equal(res.body.accepted, true);
+  assert.deepEqual(res.body.links, ['https://rpg.actor', 'https://witchsky.app', 'https://mu.social']);
+  assert.deepEqual(w.opened, ['https://rpg.actor', 'https://witchsky.app', 'https://mu.social']);
+  assert.equal(res.body.tags, undefined, 'a bare name is a link, never a tag');
+
+  receiveWanderDone({ key: 'done-sites', freeRangeDone: { wanderId, text: 'looked at rpg.actor' } });
+  await sendIdeas(w.deps);
+  assert.match(w.dms[0].text, /↳ it links rpg\.actor, witchsky\.app and mu\.social to their sites\./);
+
+  await c.say(dm('yes'));
+  assert.equal(w.created.length, 1);
+  const { record } = w.created[0];
+  const slice = (f) => Buffer.from(record.text).subarray(f.index.byteStart, f.index.byteEnd).toString();
+  assert.equal(record.text, WANDER_POST, 'the text goes out exactly as shown');
+  assert.deepEqual(record.facets.map((f) => [slice(f), f.features[0].$type, f.features[0].uri]), [
+    ['rpg.actor', 'app.bsky.richtext.facet#link', 'https://rpg.actor'],
+    ['witchsky.app', 'app.bsky.richtext.facet#link', 'https://witchsky.app'],
+    ['mu.social', 'app.bsky.richtext.facet#link', 'https://mu.social'],
+  ]);
+});
+
+test('a name that does not open stays plain text: an NSID, a filename, a site that times out', async () => {
+  const w = world();
+  const text = 'app.bsky.feed.post on rpg.actor, written in node.js, hosted at slow.example. rpg.actor again';
+  assert.deepEqual(await siteLinks(text, w.deps), ['rpg.actor']);
+  assert.deepEqual(w.opened, ['https://app.bsky.feed.post', 'https://rpg.actor', 'https://node.js', 'https://slow.example'],
+    'each name is opened once');
+  assert.deepEqual(await siteLinks('nothing to open here', w.deps), []);
+  assert.equal(linkedLine([]), null);
+  assert.equal(linkedLine(['rpg.actor']), 'it links rpg.actor to its site.');
+});
+
+test('a tag and a site link in one idea post together, in order, and only the ones the operator saw', () => {
+  const text = '\u{1F954} thanks @witchsky.app, and look at rpg.actor and mu.social';
+  const record = ideaRecord({
+    text, mentions: JSON.stringify([{ handle: 'witchsky.app', did: 'did:plc:witchsky' }]), site_links: JSON.stringify(['rpg.actor']),
+  });
+  const slice = (f) => Buffer.from(text).subarray(f.index.byteStart, f.index.byteEnd).toString();
+  assert.deepEqual(record.facets.map((f) => [slice(f), f.features[0].did ?? f.features[0].uri]), [
+    ['@witchsky.app', 'did:plc:witchsky'],
+    ['rpg.actor', 'https://rpg.actor'],
+  ]);
 });
 
 test('a quote idea posts as a quote of that exact post', () => {

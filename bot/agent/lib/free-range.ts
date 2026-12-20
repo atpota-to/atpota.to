@@ -191,7 +191,7 @@ export interface IdeaInput {
 }
 
 export type IdeaReply =
-  | { suggested: true; id: number; note?: string; tags?: unknown }
+  | { suggested: true; id: number; note?: string; tags?: unknown; links?: unknown }
   | { suggested: false; reason: string };
 
 /** Hand one idea to the droplet, on the callback URL like every other proposal. */
@@ -216,13 +216,19 @@ export async function suggestIdea(caller: NonNullable<ReturnType<typeof ideaCall
       signal: AbortSignal.timeout(30000),
     });
     const body = await res.json().catch(() => null) as
-      { accepted?: boolean; reason?: string; note?: string; id?: number; tags?: unknown } | null;
+      { accepted?: boolean; reason?: string; note?: string; id?: number; tags?: unknown; links?: unknown } | null;
     if (res.status === 429) return { suggested: false, reason: "too many tries in this session; stop suggesting for now" };
     if (res.status === 409) return { suggested: false, reason: "this session can't suggest posts any more" };
     if (res.status === 503) return { suggested: false, reason: "free range is switched off" };
     if (!res.ok || !body) return { suggested: false, reason: "service unavailable" };
     if (body.accepted === true && typeof body.id === "number") {
-      return { suggested: true, id: body.id, ...(body.note ? { note: body.note } : {}), ...(body.tags ? { tags: body.tags } : {}) };
+      return {
+        suggested: true, id: body.id,
+        ...(body.note ? { note: body.note } : {}),
+        ...(body.tags ? { tags: body.tags } : {}),
+        // The site names the droplet found and opened, which link in the post.
+        ...(body.links ? { links: body.links } : {}),
+      };
     }
     return { suggested: false, reason: body.reason ?? "it wasn't taken" };
   } catch {

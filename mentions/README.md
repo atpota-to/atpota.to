@@ -1086,7 +1086,8 @@ against the website's `weather-topics.ts` by the tests). A page the droplet does
 know is ignored, and the card stays on the whole report. The draft goes through
 the reply gates as a single post (length, markdown, non-answers, `@handles`), with
 no `@handle` allowed but the app accounts it was offered (below), no link but
-`https://atpota.to/weather` and its pages, and not the same text as the last weather post. With `WEATHER_POSTS=post` at stage 4
+`https://atpota.to/weather` and its pages (an app's name can still become a link
+facet the droplet adds itself, below), and not the same text as the last weather post. With `WEATHER_POSTS=post` at stage 4
 it is posted with an `app.bsky.embed.external` card for the page Poe named
 (`https://atpota.to/weather/migration`, say) or for the whole report, with that
 page's title and description, and the caps are checked again first. The card's image
@@ -1181,6 +1182,27 @@ A lookup that fails (the AppView, DNS, the history) leaves the post with nobody 
 tag, and the moment goes to Poe as before. `weatherMaxTags: 0` in `gates.json` turns
 tagging off without a deploy.
 
+### Linking an app's name
+
+A post that names an app without the @ ("rocksky.app scrobbles are up") gets a link
+facet to `https://<domain>` when the app passed every check above except the week's
+cooldown (`appLinkable` in `src/gates/weather.js`) and its site answers (`siteOpens`
+in `src/public-web.js`: a public https address, at most three redirects, anything but
+not-found or a server error within five seconds; a bot wall counts). Those checks are
+what make the name the app's own, so the link goes to the site its people run.
+Without them anybody could write records under a real company's namespace and have
+Poe link that company's site. The cooldown doesn't apply because a link notifies
+nobody.
+
+Which apps may link is settled in the same lookup as the tags, before Poe is asked
+(`appsFor` in `src/weather-posts.js`), and kept in `weather_post.link_apps`. Poe isn't
+told which, since a name it writes bare links or doesn't whatever it says. An app
+whose account opted out in between isn't linked. What a post linked is kept in
+`weather_post.linked`, and `npm run weather` shows both. Every other bare name stays
+plain text: a new app without a `_lexicon` record, a PDS host, a name Poe found on its
+own. `weatherLinkApps: false` in `gates.json` turns the links off without a deploy,
+and leaves tagging as it is.
+
 ## Free range: Poe's own post ideas (`FREE_RANGE`)
 
 Poe wanders the Atmosphere on its own a few times a day and suggests posts
@@ -1202,10 +1224,14 @@ until an operator says yes.
    the callback URL as `{ wanderId, freeRangeIdea }` and is checked here: it fits a
    post, has no links or markdown in its text, tags at most three accounts (each
    looked up), and quotes a post that exists or links a public https page, not both.
-   A failed check goes back to Poe with the reason.
+   A failed check goes back to Poe with the reason. A site named bare in the text
+   (`rpg.actor`) is opened, and if it answers it links to `https://rpg.actor`, the
+   way the Bluesky composer links one. A name that doesn't open, like an NSID
+   (`app.bsky.feed.post` ends in a real TLD), stays plain text. Replies never link
+   bare names; see `src/richtext.js`.
 3. Each idea is DMed to the operator on its own, numbered (`idea #12`), with exactly
-   what would go out: the text, the quoted post, the link card, who it tags, and
-   Poe's note on why.
+   what would go out: the text, the quoted post, the link card, who it tags, which
+   site names link, and Poe's note on why.
 4. The operator answers `yes` or `no` (a bare answer counts only when the idea was
    the last thing Poe said; otherwise `yes 12` / `no 12`). `no, <why>` keeps the why,
    and Poe hears it next time. Anything else goes to Poe as a normal DM: asked to

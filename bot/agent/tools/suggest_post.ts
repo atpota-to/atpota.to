@@ -15,7 +15,7 @@ export default defineTool({
     "and try again, or let it go.",
   inputSchema: z.object({
     text: z.string().min(1).max(3000)
-      .describe("The post, in your voice, as long as the thought and no longer: often one line, and 300 characters at the very most. No links in the text and no markdown. @handles tag those accounts (three at most), and the operator sees who."),
+      .describe("The post, in your voice, as long as the thought and no longer: often one line, and 300 characters at the very most. No URLs in the text and no markdown. A site named bare (rpg.actor) links to that site; @rpg.actor tags its account instead (three tags at most). The operator sees which words link and who is tagged."),
     topic: z.string().max(40).optional()
       .describe('A word or two for what it\'s about, lowercase, like "timeline", "weather", "garden", "lexicons" or "a thought"'),
     note: z.string().max(1000).optional()

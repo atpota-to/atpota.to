@@ -10,6 +10,9 @@
 // only as validated domains (and an app's account, offered for tagging, as its
 // handle and display name), and the draft goes through the same outbound gates
 // as a reply, with a stricter link rule: the weather report's pages, or nothing.
+// The one other kind of link is a facet the droplet adds itself, never a URL in
+// Poe's text: an app's name written bare, for an app that passed the tagging
+// checks before Poe was asked (appLinkable).
 
 import { evaluateOutbound } from './outbound.js';
 import { detectHandles } from '../richtext.js';
@@ -267,6 +270,31 @@ export function lexiconAuthority(nsid) {
   const parts = String(nsid ?? '').toLowerCase().split('.');
   return parts.length >= 3 && parts.every(Boolean) ? parts.slice(0, -1).reverse().join('.') : null;
 }
+
+// --- linking an app's name ----------------------------------------------------------
+// A post that names an app bare ("rocksky.app scrobbles are up") would read as a link
+// to anyone who typed it into the Bluesky app, and a weather post goes out with no
+// person reading it first, so which names become links is settled here, before Poe is
+// asked: the apps whose accounts pass appAccountProblem. Those checks are what make a
+// name the app's own (its domain's holder has its handle and claimed its lexicons),
+// so linking one sends readers to the site the app's people run. Without them anybody
+// could write records under a real company's namespace and have Poe link its site.
+//
+// Two things differ from a tag. The week's cooldown doesn't apply, because it is there
+// so an app isn't notified every day and a link notifies nobody. And the person-or-app
+// question that the skill leaves to Poe for a tag matters less: a link points at the
+// site the post already names and tells nobody. New apps without a `_lexicon` record,
+// PDS hosts, and any name Poe found on its own stay plain text.
+
+/** Whether weather posts link app names (weatherLinkApps): on unless it is false. */
+export const linkApps = (g) => g.weatherLinkApps !== false;
+
+/**
+ * Whether an app whose account check (appAccountProblem) came back `problem` may have
+ * its name linked: it passed every check, or failed only the tag cooldown, which comes
+ * after every other check and is about notifications.
+ */
+export const appLinkable = (problem) => problem === null || problem === 'tagged_recently';
 
 /** How many accounts a weather post may tag (weatherMaxTags): 0 when tagging is off. */
 export const maxTags = (g) => (Number.isInteger(g.weatherMaxTags) && g.weatherMaxTags > 0 ? g.weatherMaxTags : 0);

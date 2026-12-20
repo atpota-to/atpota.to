@@ -97,6 +97,59 @@ export function linkFacets(text) {
   }));
 }
 
+// Bare site names. Replies never link them (LINK_RE above says why), but a post
+// Poe suggests while wandering does: the operator reads it and says yes before it
+// goes out, and it names apps by their domains the way people do ("witchsky.app
+// gives a witchy hat"), which the Bluesky composer would have linked. On
+// 2026-12-20 a wander's post named rpg.actor, witchsky.app and mu.social and all
+// three went out as plain words.
+//
+// This only finds the names. Whether one is a site is settled by opening it
+// (free-range.js siteLinks), because a TLD list can't tell: an NSID is a domain
+// written backwards, and plenty end in a real TLD (app.bsky.feed.post, .post).
+// A name after an @ is a handle, after a / or a . it is part of something longer,
+// and with a path after it it is a URL missing its scheme; none of those match.
+const DOMAIN = String.raw`(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}`;
+const NAME_OPEN = String.raw`(^|[\s(\[{<"'“‘])`;
+const NAME_CLOSE = String.raw`(?=$|[\s)\]}>"'”’,;:!?…]|\.+(?:$|[\s)\]}>"'”’]))`;
+const SITE_RE = new RegExp(`${NAME_OPEN}(${DOMAIN})${NAME_CLOSE}`, 'gi');
+const SCHEMELESS_URL_RE = new RegExp(String.raw`${NAME_OPEN}${DOMAIN}/\S`, 'i');
+
+/**
+ * Every bare site name in `text` and where it is: [{ host, index, byteStart, byteEnd }].
+ * `host` is lowercased; the span covers the name as written, in UTF-8 bytes like a
+ * facet's. "mu.social's" gives mu.social, and a full stop after a name is left out.
+ */
+export function findSiteNames(text) {
+  const out = [];
+  SITE_RE.lastIndex = 0;
+  let m;
+  while ((m = SITE_RE.exec(text)) !== null) {
+    const index = m.index + m[1].length;
+    const byteStart = utf8Offset(text, index);
+    out.push({ host: m[2].toLowerCase(), index, byteStart, byteEnd: byteStart + byteLength(m[2]) });
+  }
+  return out;
+}
+
+/** Whether `text` has a link written without its scheme, like "github.com/bluesky-social". */
+export function hasSchemelessUrl(text) {
+  return SCHEMELESS_URL_RE.test(text);
+}
+
+/**
+ * Link facets for the bare site names in `text` that `hosts` lists, each to
+ * https://<host>, which is how the Bluesky composer links one. Any other name stays
+ * plain text.
+ */
+export function siteLinkFacets(text, hosts) {
+  const linked = new Set((hosts ?? []).map((h) => String(h).toLowerCase()));
+  return findSiteNames(text).filter((s) => linked.has(s.host)).map((s) => ({
+    index: { byteStart: s.byteStart, byteEnd: s.byteEnd },
+    features: [{ $type: 'app.bsky.richtext.facet#link', uri: `https://${s.host}` }],
+  }));
+}
+
 // @handle-shaped tokens in a draft. The reply poster builds a mention facet
 // only for the people who run Poe, so any other one in a reply notifies nobody
 // — but it still reads as a tag, and a reply that tags a third party is the
