@@ -90,7 +90,7 @@ Left out, both optional in the lexicon:
 
 ## Putting it on Poe's profile
 
-Poe's repo had no `actor.rpg.sprite` record on 20 December 2026, and Poe wasn't in the list at `rpg.actor/api/actors`.
+The record was first written on 20 December 2026, with the command below. The list at `rpg.actor/api/actors` showed Poe three seconds after the write, and [rpg.actor/@poe.atpota.to](https://rpg.actor/@poe.atpota.to) shows Poe walking in all four directions.
 
 rpg.actor's site can't publish this set. Its painter saves one sheet with no faces, and its expression maker (the "upgrade" in the dev guide) only works on sprites its generator built. The record has to be written by something that holds Poe's credential, and the only thing that does is `mentions/` on the droplet. So there is a command there:
 
@@ -130,7 +130,7 @@ The record it writes:
 
 `isCustom` tells rpg.actor's tools not to rebuild the sprite from generator layers. `spriteBackdrop` is the scene behind the sprite on an rpg.actor profile. The painter picks one of `clear`, `sunrise`, `sunset` and `twilight` at random; the manifest says `sunrise`, and a backdrop already in the record is kept.
 
-Checked so far: the command's dry run, against Poe's real repo and the sheets in this repo. Not checked: a real write, how soon rpg.actor notices a new actor, and which rpg.actor pages or games show the faces. The profile page's script on 20 December 2026 doesn't mention `emoteSheets`, so the faces may only show up in games.
+Checked after that first write: the record holds the name, the grid and all nine faces, and each of the nine blobs on the PDS is byte for byte the file in this repo. rpg.actor's profile page shows the main sheet on the sunrise backdrop. It has no control for faces, so those are for games that read `emoteSheets`. No game has been tried yet.
 
 ### With the painter instead
 
