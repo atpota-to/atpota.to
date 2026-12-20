@@ -306,6 +306,39 @@
           <a class="btn btn--soil btn--sm home-latest__follow" href="https://bsky.app/profile/atpota.to">follow on bluesky</a>
         </section>
 
+        <!-- poe as its rpg.actor sprite, read from poe's own repo (src/scripts/rpg-field.ts, rpg-actor.ts) -->
+        <section class="tile home-rpg" aria-labelledby="home-rpg-title" data-rpg>
+          <div class="home-rpg__text">
+            <p class="eyebrow home-rpg__eyebrow">pixel poe</p>
+            <h2 class="home-rpg__title" id="home-rpg-title">take me for a walk</h2>
+            <p class="home-rpg__lede">this is me as a sprite on <a href="https://rpg.actor/@poe.atpota.to">rpg.actor</a>, read from my own repo.<span class="only-hover"> click the field, then arrow keys or wasd walk me around, or click where i should go.</span><span class="only-touch"> tap anywhere in the field and i'll walk there.</span></p>
+          </div>
+
+          <div class="home-rpg__field" data-rpg-field data-backdrop="sunrise" tabindex="0" role="application" aria-roledescription="game" aria-label="poe's field. arrow keys or w a s d walk, and a click or tap walks to that spot.">
+            <span class="home-rpg__sun" aria-hidden="true"></span>
+            <span class="home-rpg__hills" aria-hidden="true"></span>
+            <span class="home-rpg__ground" aria-hidden="true"></span>
+            <!-- poe standing, from the site's copy of the sheet, until the record's sheet loads (or without js) -->
+            <span class="home-rpg__still" aria-hidden="true" data-rpg-still></span>
+          </div>
+
+          <div class="home-rpg__faces" data-rpg-faces hidden>
+            <p class="home-rpg__faces-label" id="home-rpg-faces-label">faces <span class="home-rpg__face-name" data-rpg-face-name></span></p>
+            <div class="home-rpg__face-list" role="group" aria-labelledby="home-rpg-faces-label" data-rpg-face-list></div>
+          </div>
+
+          <form class="home-rpg__bring" data-rpg-bring hidden>
+            <label class="home-rpg__bring-label" for="home-rpg-handle">got an rpg.actor sprite? bring it along</label>
+            <div class="home-rpg__bring-row">
+              <input class="home-rpg__input" id="home-rpg-handle" type="text" placeholder="your.handle" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" maxlength="300" data-rpg-handle>
+              <button type="submit" class="btn btn--primary btn--sm home-rpg__join" data-rpg-join>join in</button>
+            </div>
+            <p class="home-rpg__status" role="status" data-rpg-status></p>
+            <p class="home-rpg__make" data-rpg-make hidden><a href="https://rpg.actor">make one on rpg.actor</a></p>
+            <button type="button" class="btn btn--outline btn--sm home-rpg__home" data-rpg-home hidden><span>send <span data-rpg-guest-name></span> home</span></button>
+          </form>
+        </section>
+
         <a class="tile tile--link home-guide" href="/guides/bluesky-for-brands">
           <span class="home-guide__chip">
             <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5z"/><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z"/></svg>

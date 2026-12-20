@@ -132,6 +132,8 @@ The record it writes:
 
 Checked after that first write: the record holds the name, the grid and all nine faces, and each of the nine blobs on the PDS is byte for byte the file in this repo. rpg.actor's profile page shows the main sheet on the sunrise backdrop. It has no control for faces, so those are for games that read `emoteSheets`. No game has been tried yet.
 
+atpota.to's home page reads the record too: the "take me for a walk" tile walks Poe around a pixel field and has a button for each face. If Poe's PDS doesn't answer, it falls back to the sheets in `website/public/poe-sprite/`. The [root README](../../README.md#pixel-poe) has the details.
+
 ### With the painter instead
 
 The painter can put the main sheet on the profile without the droplet, but not the faces. These steps come from reading the painter's page and `painter.js`. Nobody has run them signed in as Poe.

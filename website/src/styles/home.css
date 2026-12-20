@@ -3347,6 +3347,478 @@ html.js .home-latest[data-state="ready"] .home-feed__item:nth-child(6) {
   }
 }
 
+/* ---------- pixel poe: poe's rpg.actor sprite in a field to walk it round (rpg-field.ts) ---------- */
+
+/* The scenery is drawn at 3px a pixel, the size Poe's 48px frames show at, so the hills,
+   the grass and the sprite share one grid. Each picture is a few runs of pixels as an SVG
+   (shape-rendering crispEdges), tiled where it repeats. The sky follows the record's
+   spriteBackdrop on the light theme (data-backdrop), and is always night on the dark one,
+   as on the hero. */
+
+.home-grid > .home-rpg {
+  --tile-pad: 30px;
+  display: grid;
+  grid-template-columns: minmax(240px, 330px) minmax(0, 1fr);
+  grid-template-rows: auto auto 1fr;
+  grid-template-areas:
+    "text field"
+    "faces field"
+    "bring field";
+  column-gap: 30px;
+  row-gap: 18px;
+  align-items: start;
+  grid-column: 1 / -1;
+}
+
+.home-rpg__text {
+  grid-area: text;
+}
+
+.home-rpg__eyebrow {
+  margin-bottom: 8px;
+}
+
+.home-rpg__title {
+  margin: 0 0 10px;
+  font-size: 28px;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+
+.home-rpg__lede {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--text-soft);
+}
+
+/* without JavaScript, or when no sheet would load, there's nothing to walk: no how-to */
+html:not(.js) .home-rpg__lede > span,
+.home-rpg[data-state="error"] .home-rpg__lede > span {
+  display: none !important;
+}
+
+/* the field */
+
+.home-rpg__field {
+  --rpg-hills-far-day: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='30' shape-rendering='crispEdges'%3E%3Cpath fill='%23A9D394' d='M0 6h3v24h-3zM3 6h3v24h-3zM6 6h3v24h-3zM9 3h3v27h-3zM12 3h3v27h-3zM15 3h3v27h-3zM18 3h3v27h-3zM21 3h3v27h-3zM24 3h3v27h-3zM27 3h3v27h-3zM30 6h3v24h-3zM33 6h3v24h-3zM36 6h3v24h-3zM39 9h3v21h-3zM42 9h3v21h-3zM45 9h3v21h-3zM48 12h3v18h-3zM51 12h3v18h-3zM54 15h3v15h-3zM57 15h3v15h-3zM60 18h3v12h-3zM63 18h3v12h-3zM66 18h3v12h-3zM69 21h3v9h-3zM72 21h3v9h-3zM75 21h3v9h-3zM78 21h3v9h-3zM81 21h3v9h-3zM84 21h3v9h-3zM87 21h3v9h-3zM90 18h3v12h-3zM93 18h3v12h-3zM96 18h3v12h-3zM99 15h3v15h-3zM102 15h3v15h-3zM105 15h3v15h-3zM108 12h3v18h-3zM111 12h3v18h-3zM114 9h3v21h-3zM117 9h3v21h-3z'/%3E%3C/svg%3E");
+  --rpg-hills-near-day: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='72' height='24' shape-rendering='crispEdges'%3E%3Cpath fill='%238CC57A' d='M0 6h3v18h-3zM3 6h3v18h-3zM6 9h3v15h-3zM9 9h3v15h-3zM12 12h3v12h-3zM15 12h3v12h-3zM18 15h3v9h-3zM21 15h3v9h-3zM24 18h3v6h-3zM27 18h3v6h-3zM30 18h3v6h-3zM33 18h3v6h-3zM36 18h3v6h-3zM39 18h3v6h-3zM42 15h3v9h-3zM45 15h3v9h-3zM48 12h3v12h-3zM51 12h3v12h-3zM54 9h3v15h-3zM57 9h3v15h-3zM60 6h3v18h-3zM63 6h3v18h-3zM66 6h3v18h-3zM69 6h3v18h-3z'/%3E%3C/svg%3E");
+  --rpg-hills-far-night: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='30' shape-rendering='crispEdges'%3E%3Cpath fill='%232F4535' d='M0 6h3v24h-3zM3 6h3v24h-3zM6 6h3v24h-3zM9 3h3v27h-3zM12 3h3v27h-3zM15 3h3v27h-3zM18 3h3v27h-3zM21 3h3v27h-3zM24 3h3v27h-3zM27 3h3v27h-3zM30 6h3v24h-3zM33 6h3v24h-3zM36 6h3v24h-3zM39 9h3v21h-3zM42 9h3v21h-3zM45 9h3v21h-3zM48 12h3v18h-3zM51 12h3v18h-3zM54 15h3v15h-3zM57 15h3v15h-3zM60 18h3v12h-3zM63 18h3v12h-3zM66 18h3v12h-3zM69 21h3v9h-3zM72 21h3v9h-3zM75 21h3v9h-3zM78 21h3v9h-3zM81 21h3v9h-3zM84 21h3v9h-3zM87 21h3v9h-3zM90 18h3v12h-3zM93 18h3v12h-3zM96 18h3v12h-3zM99 15h3v15h-3zM102 15h3v15h-3zM105 15h3v15h-3zM108 12h3v18h-3zM111 12h3v18h-3zM114 9h3v21h-3zM117 9h3v21h-3z'/%3E%3C/svg%3E");
+  --rpg-hills-near-night: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='72' height='24' shape-rendering='crispEdges'%3E%3Cpath fill='%2338553F' d='M0 6h3v18h-3zM3 6h3v18h-3zM6 9h3v15h-3zM9 9h3v15h-3zM12 12h3v12h-3zM15 12h3v12h-3zM18 15h3v9h-3zM21 15h3v9h-3zM24 18h3v6h-3zM27 18h3v6h-3zM30 18h3v6h-3zM33 18h3v6h-3zM36 18h3v6h-3zM39 18h3v6h-3zM42 15h3v9h-3zM45 15h3v9h-3zM48 12h3v12h-3zM51 12h3v12h-3zM54 9h3v15h-3zM57 9h3v15h-3zM60 6h3v18h-3zM63 6h3v18h-3zM66 6h3v18h-3zM69 6h3v18h-3z'/%3E%3C/svg%3E");
+  --rpg-tufts-day: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='84' shape-rendering='crispEdges'%3E%3Cpath fill='%237DB86A' d='M12 6h3v3h-3zM18 6h3v3h-3zM9 9h3v3h-3zM15 9h3v3h-3zM21 9h3v3h-3zM81 24h3v3h-3zM102 33h3v3h-3zM108 33h3v3h-3zM99 36h3v3h-3zM105 36h3v3h-3zM111 36h3v3h-3zM24 51h3v3h-3zM66 57h3v3h-3zM72 57h3v3h-3zM63 60h3v3h-3zM69 60h3v3h-3zM75 60h3v3h-3zM39 75h3v3h-3zM45 75h3v3h-3zM36 78h3v3h-3zM42 78h3v3h-3zM48 78h3v3h-3zM102 81h3v3h-3z'/%3E%3Cpath fill='%23FFD978' d='M81 15h3v3h-3zM78 18h3v3h-3zM84 18h3v3h-3zM81 21h3v3h-3z'/%3E%3Cpath fill='%23F2A93B' d='M81 18h3v3h-3zM24 45h3v3h-3zM102 75h3v3h-3z'/%3E%3Cpath fill='%23F4B6C2' d='M24 42h3v3h-3zM21 45h3v3h-3zM27 45h3v3h-3zM24 48h3v3h-3zM102 72h3v3h-3zM99 75h3v3h-3zM105 75h3v3h-3zM102 78h3v3h-3z'/%3E%3C/svg%3E");
+  --rpg-tufts-night: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='84' shape-rendering='crispEdges'%3E%3Cpath fill='%232A4430' d='M12 6h3v3h-3zM18 6h3v3h-3zM9 9h3v3h-3zM15 9h3v3h-3zM21 9h3v3h-3zM81 24h3v3h-3zM102 33h3v3h-3zM108 33h3v3h-3zM99 36h3v3h-3zM105 36h3v3h-3zM111 36h3v3h-3zM24 51h3v3h-3zM66 57h3v3h-3zM72 57h3v3h-3zM63 60h3v3h-3zM69 60h3v3h-3zM75 60h3v3h-3zM39 75h3v3h-3zM45 75h3v3h-3zM36 78h3v3h-3zM42 78h3v3h-3zM48 78h3v3h-3zM102 81h3v3h-3z'/%3E%3Cpath fill='%235B6B4A' d='M81 15h3v3h-3zM78 18h3v3h-3zM84 18h3v3h-3zM81 21h3v3h-3z'/%3E%3Cpath fill='%236B7A55' d='M81 18h3v3h-3zM24 45h3v3h-3zM102 75h3v3h-3z'/%3E%3Cpath fill='%2355654A' d='M24 42h3v3h-3zM21 45h3v3h-3zM27 45h3v3h-3zM24 48h3v3h-3zM102 72h3v3h-3zM99 75h3v3h-3zM105 75h3v3h-3zM102 78h3v3h-3z'/%3E%3C/svg%3E");
+  --rpg-sun: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36' shape-rendering='crispEdges'%3E%3Cpath fill='%23FFF4CF' d='M12 0h12v3h-12zM6 3h24v3h-24zM3 6h30v3h-30zM3 9h30v3h-30zM0 12h36v3h-36zM0 15h36v3h-36zM0 18h36v3h-36zM0 21h36v3h-36zM3 24h30v3h-30zM3 27h30v3h-30zM6 30h24v3h-24zM12 33h12v3h-12z'/%3E%3C/svg%3E");
+  --rpg-sun-set: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36' shape-rendering='crispEdges'%3E%3Cpath fill='%23FFE0A3' d='M12 0h12v3h-12zM6 3h24v3h-24zM3 6h30v3h-30zM3 9h30v3h-30zM0 12h36v3h-36zM0 15h36v3h-36zM0 18h36v3h-36zM0 21h36v3h-36zM3 24h30v3h-30zM3 27h30v3h-30zM6 30h24v3h-24zM12 33h12v3h-12z'/%3E%3C/svg%3E");
+  --rpg-moon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36' shape-rendering='crispEdges'%3E%3Cpath fill='%23FFE7A3' d='M12 0h12v3h-12zM6 3h24v3h-24zM3 6h24v3h-24zM30 6h3v3h-3zM3 9h30v3h-30zM0 12h6v3h-6zM9 12h27v3h-27zM0 15h36v3h-36zM0 18h21v3h-21zM24 18h12v3h-12zM0 21h36v3h-36zM3 24h9v3h-9zM15 24h18v3h-18zM3 27h30v3h-30zM6 30h24v3h-24zM12 33h12v3h-12z'/%3E%3Cpath fill='%23EDD08A' d='M27 6h3v3h-3zM6 12h3v3h-3zM21 18h3v3h-3zM12 24h3v3h-3z'/%3E%3C/svg%3E");
+  --rpg-stars: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='36' shape-rendering='crispEdges'%3E%3Cpath fill='%23FFF6D6' d='M9 3h3v3h-3zM81 12h3v3h-3zM114 27h3v3h-3z'/%3E%3Cpath fill='%23C9C2A8' d='M102 6h3v3h-3zM24 18h3v3h-3zM57 30h3v3h-3z'/%3E%3C/svg%3E");
+  --rpg-sky-1: #C9E6F2;
+  --rpg-sky-2: #FCEBC4;
+  --rpg-sky-3: #FFDDA6;
+  --rpg-sky-4: #FFCF93;
+  --rpg-ground: #C5E3B0;
+  --rpg-horizon: 42%;
+  --rpg-sun-art: var(--rpg-sun);
+  --rpg-hills: var(--rpg-hills-near-day), var(--rpg-hills-far-day);
+  --rpg-tufts: var(--rpg-tufts-day);
+  --rpg-night-sky: none;
+  grid-area: field;
+  align-self: stretch;
+  position: relative;
+  min-height: 300px;
+  /* the scenery stays inside; a speech bubble may poke out over the top */
+  isolation: isolate;
+  border-radius: var(--radius-md);
+  background:
+    var(--rpg-night-sky) 0 0 / auto repeat,
+    linear-gradient(var(--rpg-sky-1) 0 25%, var(--rpg-sky-2) 25% 50%, var(--rpg-sky-3) 50% 75%, var(--rpg-sky-4) 75% 100%) 0 0 / 100% var(--rpg-horizon) no-repeat,
+    var(--rpg-ground);
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.home-rpg__field:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.home-rpg__field[data-backdrop="sunset"] {
+  --rpg-sky-1: #A9CBE8;
+  --rpg-sky-2: #F9CDB0;
+  --rpg-sky-3: #F4B095;
+  --rpg-sky-4: #EE9883;
+  --rpg-sun-art: var(--rpg-sun-set);
+}
+
+.home-rpg__field[data-backdrop="twilight"] {
+  --rpg-sky-1: #6B78A6;
+  --rpg-sky-2: #8A88BC;
+  --rpg-sky-3: #AE95C6;
+  --rpg-sky-4: #D5A6C6;
+  --rpg-sun-art: var(--rpg-moon);
+}
+
+.home-rpg__field[data-backdrop="clear"] {
+  --rpg-sky-1: #93D0EA;
+  --rpg-sky-2: #A9DBF0;
+  --rpg-sky-3: #BFE4F4;
+  --rpg-sky-4: #D5EEF8;
+}
+
+html[data-theme="dark"] .home-rpg__field {
+  --rpg-sky-1: var(--home-night-deep);
+  --rpg-sky-2: #222B43;
+  --rpg-sky-3: var(--home-night);
+  --rpg-sky-4: #2C3753;
+  --rpg-ground: #33503A;
+  --rpg-sun-art: var(--rpg-moon);
+  --rpg-hills: var(--rpg-hills-near-night), var(--rpg-hills-far-night);
+  --rpg-tufts: var(--rpg-tufts-night);
+  --rpg-night-sky: var(--rpg-stars);
+}
+
+.home-rpg__sun,
+.home-rpg__hills,
+.home-rpg__ground {
+  position: absolute;
+  pointer-events: none;
+}
+
+.home-rpg__sun {
+  top: 12%;
+  right: 12%;
+  width: 36px;
+  height: 36px;
+  background: var(--rpg-sun-art) no-repeat;
+}
+
+.home-rpg__field[data-backdrop="sunset"] .home-rpg__sun {
+  top: 22%;
+}
+
+.home-rpg__hills {
+  left: 0;
+  right: 0;
+  bottom: calc(100% - var(--rpg-horizon));
+  height: 30px;
+  background: var(--rpg-hills);
+  background-position: 18px 100%, 0 100%;
+  background-repeat: repeat-x;
+}
+
+/* the night sky's stars stop at the hills */
+html[data-theme="dark"] .home-rpg__hills {
+  box-shadow: 0 30px 0 0 var(--rpg-ground);
+}
+
+.home-rpg__ground {
+  left: 0;
+  right: 0;
+  top: var(--rpg-horizon);
+  bottom: 0;
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  background: var(--rpg-tufts) 9px 12px repeat, var(--rpg-ground);
+}
+
+/* Poe standing, from the site's copy of the sheet: the front-facing frame, at 3x. */
+.home-rpg__still {
+  position: absolute;
+  left: 50%;
+  top: calc(84% - 144px);
+  width: 144px;
+  height: 144px;
+  translate: -50% 0;
+  background: url("/poe-sprite/poe-sprite.png") -144px 0 / 432px 576px no-repeat;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+/* the sprites (rpg-field.ts places each one with a transform) */
+
+.home-rpg__actor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.home-rpg__sprite {
+  position: relative;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+
+/* a shadow under the feet */
+.home-rpg__actor::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -3px;
+  width: 44%;
+  height: 9px;
+  translate: -50% 0;
+  border-radius: 50%;
+  background: rgba(61, 47, 27, 0.16);
+}
+
+html[data-theme="dark"] .home-rpg__actor::before {
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.home-rpg__bubble {
+  position: absolute;
+  bottom: calc(100% - 8px);
+  left: 50%;
+  z-index: 1;
+  width: max-content;
+  max-width: 230px;
+  margin: 0;
+  padding: 7px 12px;
+  /* rpg-field.ts shifts it (--shift) to keep it over the field */
+  translate: calc(-50% + var(--shift, 0px)) 0;
+  border-radius: 14px;
+  background: var(--home-bubble);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: center;
+  overflow-wrap: anywhere;
+  box-shadow: 0 2px 0 rgba(61, 47, 27, 0.12);
+}
+
+.home-rpg__bubble::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: calc(50% - var(--shift, 0px));
+  translate: -50% 0;
+  border: 7px solid transparent;
+  border-top-color: var(--home-bubble);
+  border-bottom: 0;
+}
+
+/* names under the feet, once there are two to tell apart */
+.home-rpg__tag {
+  display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  max-width: 180px;
+  padding: 1px 9px;
+  translate: -50% 0;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--paper);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.home-rpg__field.has-guest .home-rpg__tag {
+  display: block;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .home-rpg__bubble:not([hidden]) {
+    animation: home-rpg-pop 0.22s var(--ease-out);
+  }
+}
+
+@keyframes home-rpg-pop {
+  from {
+    opacity: 0;
+    translate: calc(-50% + var(--shift, 0px)) 6px;
+  }
+}
+
+/* faces */
+
+.home-rpg__faces {
+  grid-area: faces;
+}
+
+.home-rpg__faces-label {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.home-rpg__face-name {
+  margin-left: 6px;
+  letter-spacing: 0;
+  text-transform: lowercase;
+  color: var(--text);
+}
+
+.home-rpg__face-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.home-rpg__face {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) ease,
+    background-color var(--dur-fast) ease,
+    transform var(--dur-spring) var(--ease-spring);
+}
+
+.home-rpg__face[aria-pressed="true"] {
+  border-color: var(--leaf);
+  background: var(--leaf-tint);
+}
+
+.home-rpg__face:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.home-rpg__thumb {
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .home-rpg__face:hover {
+    transform: translateY(-2px);
+  }
+}
+
+/* bring your own */
+
+.home-rpg__bring {
+  grid-area: bring;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-self: end;
+}
+
+.home-rpg__bring-label {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.home-rpg__bring-row {
+  display: flex;
+  gap: 8px;
+}
+
+.home-rpg__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 2px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+}
+
+.home-rpg__input:focus-visible {
+  border-color: var(--focus);
+  outline: none;
+}
+
+.home-rpg__join {
+  flex: none;
+}
+
+.home-rpg__bring[aria-busy="true"] .home-rpg__join {
+  opacity: 0.7;
+  cursor: progress;
+}
+
+.home-rpg__status,
+.home-rpg__make {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--text-soft);
+}
+
+.home-rpg__status:empty {
+  display: none;
+}
+
+.home-rpg__home {
+  align-self: flex-start;
+}
+
+@media (max-width: 1180px) and (min-width: 901px) {
+  .home-grid > .home-rpg {
+    grid-template-columns: minmax(230px, 300px) minmax(0, 1fr);
+  }
+}
+
+/* one column: the words, the field, then the faces and the form */
+@media (max-width: 760px) {
+  .home-grid > .home-rpg {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas:
+      "text"
+      "field"
+      "faces"
+      "bring";
+  }
+
+  .home-rpg__field {
+    min-height: 260px;
+  }
+}
+
+/* phones: Poe at 2x, so two sprites fit side by side */
+@media (max-width: 640px) {
+  .home-grid > .home-rpg {
+    --tile-pad: 22px;
+    row-gap: 16px;
+  }
+
+  .home-rpg__title {
+    font-size: 24px;
+  }
+
+  .home-rpg__field {
+    min-height: 220px;
+  }
+
+  .home-rpg__still {
+    top: calc(84% - 96px);
+    width: 96px;
+    height: 96px;
+    background-position: -96px 0;
+    background-size: 288px 384px;
+  }
+
+  .home-rpg__face {
+    width: 52px;
+    height: 52px;
+  }
+}
+
 /* ---------- 2 columns (tablet, narrow desktop) ---------- */
 
 /* Narrow desktop: four columns get tight, so the wide tiles shrink their art a little. */

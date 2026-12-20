@@ -19,8 +19,9 @@
  * dates keep themselves current.
  *
  * Also here: the "say hi" tile's copy button, the hero Poe (pet.ts) and the scene around
- * it (scene.ts), atmospheric conditions (weather.ts) and the way into the community garden
- * (garden-teaser.ts, loaded when it comes near the screen).
+ * it (scene.ts), atmospheric conditions (weather.ts), the way into the community garden
+ * (garden-teaser.ts, loaded when it comes near the screen) and pixel Poe, Poe's rpg.actor
+ * sprite to walk round a field (rpg-field.ts, loaded the same way).
  */
 
 import { initPet } from './pet';
@@ -620,6 +621,13 @@ export function initGardenTeaserWhenNear(root: ParentNode = document): void {
   whenNear(tile, () => void import('./garden-teaser').then((m) => m.initGardenTeaser(tile)).catch(() => undefined));
 }
 
+/** Pixel Poe (rpg-field.ts) reads Poe's sprite record once its tile is close. */
+export function initRpgWhenNear(root: ParentNode = document): void {
+  const tile = root.querySelector<HTMLElement>('[data-rpg]');
+  if (!tile) return;
+  whenNear(tile, () => void import('./rpg-field').then((m) => m.initRpgField(root)).catch(() => undefined));
+}
+
 export function init(): void {
   initLatest();
   initCopyEmail();
@@ -627,4 +635,5 @@ export function init(): void {
   initScene(document, { dispatchedAt: () => afterLoad(() => newestDispatch()) });
   initWeather();
   initGardenTeaserWhenNear();
+  initRpgWhenNear();
 }

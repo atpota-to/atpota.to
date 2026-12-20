@@ -80,7 +80,7 @@ wander due      ──► droplet ──► bot  POST /free-range/wander ──�
 
 | path | what's there |
 | --- | --- |
-| `/` | The projects, the guide, "atmospheric conditions" (the last minute of the firehose, from the weather station), the latest posts from atpotato, poe, anisota and aturi, and a link to the community garden |
+| `/` | The projects, the guide, "atmospheric conditions" (the last minute of the firehose, from the weather station), the latest posts from atpotato, poe, anisota and aturi, pixel Poe (Poe's rpg.actor sprite in a little field, to walk around and bring your own sprite to; see [pixel poe](#pixel-poe)), and a link to the community garden |
 | `/weather` | The atmosphere weather report: how busy Bluesky is, the diversity index (how much of the network isn't Bluesky, by the share of active accounts writing with other apps and how many apps they're spread across, so one busy account counts once; for a window, its average reading minute by minute, hour by hour or day by day, so it stays on the live scale), which of those apps are busiest, and the last minute's events and active accounts, live every few seconds; one bar under the header picks what the page shows (now, or the last hour, 24 hours, 7 days or 30 days; new records or active accounts; rates a second, minute, hour or day, or totals), kept in the address so a view can be shared, with trends over the window, every arrow at a window comparing with the stretch before it (the hour before, the 24 hours before, and so on); an almanac: today's high and low, busier or quieter than usual, new apps, and when the sky is busiest; sign-ups over time: new accounts day by day for as long as the station has kept count (up to a year, whatever the window), with yesterday, the last 7 days and the last 30 each against the stretch before, and week by week in a table; weather alerts from Poe, in a chat bubble by the corner potato, when a new app blows in, a storm rolls in or the sky gets more mixed; and a sky that gets cloudier with the diversity index. A row of links under the header goes to the report's pages, and shares the one that's showing |
 | `/weather/diversity`, `/weather/trends`, `/weather/today`, `/weather/hosts`, `/weather/migration` | The report's pages: one part of it on its own (the diversity index and the apps; the trends; today, the forecast and the busiest times; the pds hosts and independence; accounts moving house and signing up, and sign-ups over time), under its own title, with an Open Graph card of its own, so a link to one unfurls as that part. Each is `weather/index.html`, written again at build time with its tags ([`build/weather-topics.ts`](website/build/weather-topics.ts), [`src/scripts/weather-topics.ts`](website/src/scripts/weather-topics.ts)); the tiles say which pages they're on (`data-topics`) |
 | `/guides`, `/guides/bluesky-for-brands` | The guides. Written in markdown under `public/guides/`, and also published as a [standard.site](https://standard.site) publication in atpota.to's repo |
@@ -103,6 +103,38 @@ connection dropped, the answer was cut off or came back empty, the page changed)
 answer arrived, the question goes back in the box. A question asked right after a tile's
 "what's this?" takes that explanation along as its selection, since Poe's answer there
 was written ahead of time and the bot never saw it.
+
+### pixel poe
+
+The "take me for a walk" tile on the home page is Poe's [rpg.actor](https://rpg.actor)
+sprite, read from the `actor.rpg.sprite/self` record in Poe's own repo, standing in a small
+pixel field whose sky follows the record's `spriteBackdrop` (and is always night in the dark
+theme). Click the field and the arrow keys or WASD walk Poe around, or click or tap where
+it should go. Left alone, Poe wanders and blinks. Under the field is a button for each face
+in the record's `emoteSheets`; rpg.actor's profile page has no face control, so this is the
+only place all nine of Poe's faces show up so far.
+
+Anyone with an rpg.actor sprite can type their handle (or paste an rpg.actor or bsky.app
+profile link) to bring it along. Then the keys and taps walk their sprite, Poe follows a
+step behind, and the face buttons switch to theirs. The handle is remembered in that browser
+(`localStorage`, `atpotato:rpg-guest`) until "send home". A reader signed in on the blog gets
+their handle filled in, but nothing is looked up until they press "join in".
+
+- [`src/scripts/rpg-actor.ts`](website/src/scripts/rpg-actor.ts) reads a sprite record: the
+  handle or DID through [Slingshot](https://slingshot.microcosm.blue) (falling back to the
+  public Bluesky AppView and the PLC directory), the record from the account's own PDS, and
+  each sheet as a blob from that PDS. It takes the faces from `emoteSheets`, or from the older
+  `emotes` object that rpg.actor's generator writes, and works out the grid from the record,
+  defaulting to rpg.actor's 3 by 4.
+- [`src/scripts/rpg-field.ts`](website/src/scripts/rpg-field.ts) is the field itself. It
+  loads only when the tile scrolls near (`home.ts`). If Poe's PDS doesn't answer, it uses the
+  copy of the sheets the site serves at `/poe-sprite/` instead, and without JavaScript the
+  field shows a still Poe drawn by CSS from the same sheet.
+- The sprites are drawn as CSS backgrounds, so a sheet from another PDS never runs through a
+  canvas, and text from a record only ever reaches the page as text. Sheets over 2 MB or
+  4096 pixels, or that aren't PNGs, are turned away.
+
+[`branding/poe-sprite/`](branding/poe-sprite/) has how Poe's sprite was drawn and published.
 
 ### stream overlay
 
