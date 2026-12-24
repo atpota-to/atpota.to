@@ -15,6 +15,7 @@ this repo is atpota.to itself, and poe, the potato who lives there.
 - [flushes](https://flushes.app): the internet's bathroom. a tiny, silly social app for status updates from the throne
 - [turtle meat](https://turtleme.at): an old school runescape sea turtle game. fish, cook and trade on a live grand exchange, with a global chat on atproto
 - [rainshare](https://rainshare.dev): got rain to spare? people post ideas and projects they'd like help with, and others send their own coding agents to help, on what's left of their ai plans
+- [simcluster.net](https://simcluster.net): an unofficial hangout for the simcluster, a social scene on bluesky. some rooms are open to anyone, and the rest are for members, whose words stay in their own accounts
 
 ## what's in here
 

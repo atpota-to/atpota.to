@@ -2159,6 +2159,16 @@ html[data-theme="dark"] {
   background: var(--card);
 }
 
+.home-project--simcluster {
+  background: var(--card);
+  container-type: inline-size;
+}
+
+/* the longest name here, and one word: it shrinks to fit where the tiles are narrow */
+.home-project--simcluster .home-project__name {
+  font-size: min(28px, 14cqi);
+}
+
 .home-project__top {
   display: flex;
   align-items: flex-start;
@@ -2240,10 +2250,10 @@ html[data-theme="dark"] {
   border-color: transparent;
 }
 
-/* Four projects fill the first row, so the fifth starts the second and the "more" tile runs
-   beside it as a strip across the rest. */
+/* Four projects fill the first row, so the fifth and sixth start the second and the "more"
+   tile runs beside them as a strip across the rest. */
 .home-grid > .home-more {
-  grid-column: span 3;
+  grid-column: span 2;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
@@ -3401,22 +3411,9 @@ html.js .home-latest[data-state="ready"] .home-feed__item:nth-child(6) {
     min-height: 260px;
   }
 
-  /* Two to a row, so the fifth project and the "more" tile share the last one, and the strip
-     stacks like a project tile with its title at the bottom. */
+  /* Two to a row, so six projects fill three and the strip runs the full width beneath them. */
   .home-grid > .home-more {
-    grid-column: auto;
-    display: flex;
-    align-items: flex-start;
-  }
-
-  .home-more__title,
-  .home-more__desc {
-    align-self: auto;
-  }
-
-  .home-more__title {
-    margin-top: auto;
-    padding-top: 14px;
+    grid-column: 1 / -1;
   }
 
   .home-guide__stack {
@@ -3624,6 +3621,10 @@ html.js .home-latest[data-state="ready"] .home-feed__item:nth-child(6) {
     margin-bottom: 4px;
     padding-top: 14px;
     font-size: 22px;
+  }
+
+  .home-project--simcluster .home-project__name {
+    font-size: min(22px, 14cqi);
   }
 
   .home-project__desc,
