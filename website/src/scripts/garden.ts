@@ -37,7 +37,7 @@
  * between them. On narrow screens a wide patch
  * wraps half as many across (narrowCols), so each row shows as two. Tapping a flower opens
  * its card: whose it is, how it's growing, and a button to water it (a neighbour's) or a
- * link to the garden page (yours). Tabs above the grid switch between the recent seasons'
+ * link to it up close on your garden page (yours, flowerPath). Tabs above the grid switch between the recent seasons'
  * patches; a closed one shows its flowers pressed.
  *
  * Sign-in is the blog's (src/blog/auth.ts, src/blog/signin.ts): the auth server sends the
@@ -303,6 +303,11 @@ export function actorOf(p: { did: string; handle: string }): string {
   return HANDLE_RE.test(p.handle) && p.handle !== 'handle.invalid' ? p.handle : p.did;
 }
 
+/** One flower up close on its planter's page: their flowers, naming it by its record key (…/flowers#3kmine). */
+export function flowerPath(f: Pick<Flower, 'did' | 'handle' | 'rkey'>): string {
+  return `${gardenPath(actorOf(f), 'flowers')}#${f.rkey}`;
+}
+
 export interface GardenOptions {
   doc?: Document;
   win?: Window;
@@ -473,7 +478,8 @@ export async function initGarden(opts: GardenOptions = {}): Promise<GardenContro
     const yours = mine ?? (patch?.open && elsewhere ? me : null);
     if (mineLink) {
       mineLink.hidden = !yours;
-      if (yours) mineLink.setAttribute('href', gardenPath(actorOf(yours), 'flowers'));
+      // Straight to your flower when there's just the one here; else to all of yours.
+      if (yours) mineLink.setAttribute('href', mine && planting() !== 'many' ? flowerPath(mine) : gardenPath(actorOf(yours), 'flowers'));
     }
     // A closed or upcoming patch can't be planted in, and nor can one where the reader has
     // their one flower: no picker, no button. Nor can one that hasn't loaded (or isn't there).
@@ -859,7 +865,7 @@ export async function initGarden(opts: GardenOptions = {}): Promise<GardenContro
     if (open && f.thirsty) parts.push(el(doc, 'p', { class: 'home-card__note' }, COPY.thirstyFor(thirstyDays(f, now()))));
     const actions = el(doc, 'div', { class: 'home-card__actions' });
     if (mine) {
-      actions.append(el(doc, 'a', { class: 'btn btn--primary btn--sm', href: gardenPath(actorOf(f), 'flowers') }, COPY.lookAfter));
+      actions.append(el(doc, 'a', { class: 'btn btn--primary btn--sm', href: flowerPath(f) }, COPY.lookAfter));
       // With many each, "dig mine up" would take them all: each card digs up its own.
       if (open && planting() === 'many') actions.append(el(doc, 'button', { type: 'button', class: 'home-card__dig', 'data-garden-card-dig': '' }, COPY.digIt));
     } else {

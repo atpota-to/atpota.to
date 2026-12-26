@@ -24,7 +24,7 @@
 
 import { SESSION_EVENT, sharedAuth, type Auth, type Session, type SessionEventDetail } from '../blog/auth';
 import { el, loadMe, loadProfile, mountSignIn, type Me, type SignIn } from '../blog/signin';
-import { clearPending, localStoreFor, readPending, safeReturnTo, savePending, sessionStoreFor, type IntentKind } from '../blog/state';
+import { clearPending, localStoreFor, readPending, returnToHere, savePending, sessionStoreFor, type IntentKind } from '../blog/state';
 import type { KeyValueStore } from '../poe/storage';
 import { cheer } from './burst';
 import { PET_SIGNIN_EVENT, type PetSignInDetail } from './pet-sync';
@@ -81,7 +81,7 @@ export function mountAccount(opts: AccountOptions = {}): void {
   const local = opts.localStore ?? localStoreFor(win);
   const reload = opts.reload ?? (() => win.location.reload());
   const onBlog = doc.body?.dataset.page === 'blog';
-  const here = () => safeReturnTo(win.location.pathname);
+  const here = () => returnToHere(win);
 
   const dialog = doc.querySelector<HTMLDialogElement>('dialog[data-blog-signin]');
   const leaveAs = (kind: IntentKind) => () => savePending(store, { kind, returnTo: here() ?? '/blog', at: now() });
