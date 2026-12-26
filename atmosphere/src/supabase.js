@@ -32,6 +32,15 @@ export function supabaseRest({ url, key, fetch = globalThis.fetch }) {
         body: JSON.stringify(rows),
       });
     },
+    /** Calls a function with named arguments (POST /rest/v1/rpc/<name>), answering its parsed JSON. */
+    async rpc(name, args) {
+      const res = await call(`rpc/${name}`, {
+        method: 'POST',
+        headers: { ...headers, 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify(args),
+      });
+      return res.json();
+    },
     /** Every row a query answers, a page at a time (the query needs an `order`, so pages don't overlap). */
     async getAll(query) {
       const rows = [];

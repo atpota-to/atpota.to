@@ -36,7 +36,7 @@
  */
 
 import { diversityIndex, HOSTNAME_RE } from './atmosphere.js';
-import { counts, isRecord, iso, num, type Supabase } from './supabase-public.js';
+import { counts, isCount, isRecord, iso, num, type Supabase } from './supabase-public.js';
 
 export type HostBucket = 'minute' | 'hour' | 'day' | 'month';
 
@@ -521,4 +521,121 @@ export async function readHost(db: Supabase, host: string, now = Date.now()): Pr
     ...(movesSince ? { movesSince } : {}),
     ...(similar.length ? { similar } : {}),
   };
+}
+
+// ---------- every host, by top-level domain (atmosphere_host_registry) ----------
+// The census names only the biggest hosts and top-level domains. The registry keeps every
+// host any relay has listed, whatever its state, with when it was first and last seen
+// (atmosphere/sql/atmosphere_host_registry.sql), so these answer "which hosts are on .gay?"
+// and "which endings are there at all?". Independent hosts only: Bluesky's own and Tangled's
+// knots are left out, as everywhere else.
+
+/** The most hosts one top-level domain's answer lists. */
+export const TLD_HOSTS_MAX = 1000;
+/** The most top-level domains ?tlds lists. */
+export const TLDS_MAX = 2000;
+/** A host last seen longer ago than this isn't listed now: the station rewrites each host it still sees at least hourly. */
+export const LISTED_WITHIN_MS = DAY_MS;
+const TLD_RE = /^[a-z0-9-]{2,63}$/;
+/** The relay's states for a host (atmosphere/src/hosts.js STATUSES). */
+const HOST_STATES = new Set(['active', 'idle', 'offline', 'throttled', 'banned']);
+
+/** A top-level domain as asked for (".gay", "GAY"), lower-cased and without its dot, or null. */
+export function askedTld(x: string | null): string | null {
+  const t = x?.trim().toLowerCase().replace(/^\./, '') ?? '';
+  return TLD_RE.test(t) ? t : null;
+}
+
+export interface RegistryHost {
+  hostname: string;
+  /** The relay's state for it when last read: active, idle, offline, throttled, banned, other; null when no census has listed it since the registry began. */
+  status: string | null;
+  /** Every account it holds, by the relay's count, when last read. */
+  accounts: number | null;
+  /** Whether a relay listed it in the last day. */
+  listedNow: boolean;
+  firstSeen: string;
+  /** first_seen came from the days kept before the registry (from 2026-10-08, active hosts only): it was listed by then, maybe before. */
+  firstSeenOrEarlier?: boolean;
+  lastSeen: string;
+  firstActive?: string;
+  lastActive?: string;
+}
+
+export interface TldHosts {
+  tld: string;
+  /** Hosts ever seen on it, listed in the last day, and active among those; null when it has none. */
+  counts: { hosts: number; listed: number; active: number; accounts: number } | null;
+  /** Listed now first, then the most accounts. */
+  hosts: RegistryHost[];
+  /** More hosts than TLD_HOSTS_MAX: the list is cut. */
+  truncated?: boolean;
+}
+
+export interface TldCount {
+  tld: string;
+  /** Independent hosts ever seen on it. */
+  hosts: number;
+  /** Listed by a relay in the last day. */
+  listed: number;
+  /** Of those, the ones the relay calls active. */
+  active: number;
+  /** Accounts on the active ones. */
+  accounts: number;
+}
+
+const dayOf = (x: unknown): string | undefined => (typeof x === 'string' && DAY_RE.test(x) ? x : undefined);
+
+export function toRegistryHost(r: unknown, now: number): RegistryHost | null {
+  if (!isRecord(r) || !hostname(r.hostname)) return null;
+  const firstSeen = iso(r.first_seen);
+  const lastSeen = iso(r.last_seen);
+  if (!firstSeen || !lastSeen) return null;
+  const status = typeof r.status === 'string' ? (HOST_STATES.has(r.status) ? r.status : 'other') : null;
+  const accounts = isCount(r.accounts) ? num(r.accounts) : null;
+  const firstActive = dayOf(r.first_active);
+  const lastActive = dayOf(r.last_active);
+  return {
+    hostname: r.hostname,
+    status,
+    accounts,
+    listedNow: now - Date.parse(lastSeen) <= LISTED_WITHIN_MS,
+    firstSeen,
+    ...(r.seeded === true ? { firstSeenOrEarlier: true } : {}),
+    lastSeen,
+    ...(firstActive ? { firstActive } : {}),
+    ...(lastActive ? { lastActive } : {}),
+  };
+}
+
+export function toTldCount(r: unknown): TldCount | null {
+  const c = counts(r, ['hosts', 'listed', 'active', 'accounts'] as const);
+  return isRecord(r) && typeof r.tld === 'string' && TLD_RE.test(r.tld) && c ? { tld: r.tld, ...c } : null;
+}
+
+/** One top-level domain's independent hosts, for /api/weather-history?tld=. */
+export async function readTld(db: Supabase, tld: string, now = Date.now()): Promise<TldHosts> {
+  const [rows, count] = await Promise.all([
+    db.get(`atmosphere_host_list?tld=eq.${tld}&bluesky=is.false&knot=is.false&select=hostname,status,accounts,first_seen,last_seen,first_active,last_active,seeded&order=accounts.desc.nullslast,hostname.asc&limit=${TLD_HOSTS_MAX + 1}`),
+    db.get(`atmosphere_host_tlds?tld=eq.${tld}&select=tld,hosts,listed,active,accounts`),
+  ]);
+  if (!Array.isArray(rows) || !Array.isArray(count)) throw new Error('the registry did not check out');
+  const hosts = rows.flatMap((r) => toRegistryHost(r, now) ?? []);
+  // listed now first; the read is already biggest first
+  const listed = hosts.filter((h) => h.listedNow);
+  const gone = hosts.filter((h) => !h.listedNow);
+  const c = count.length ? toTldCount(count[0]) : null;
+  return {
+    tld,
+    counts: c ? { hosts: c.hosts, listed: c.listed, active: c.active, accounts: c.accounts } : null,
+    hosts: [...listed, ...gone].slice(0, TLD_HOSTS_MAX),
+    ...(rows.length > TLD_HOSTS_MAX ? { truncated: true } : {}),
+  };
+}
+
+/** Every top-level domain independent hosts have used, the most listed now first, for /api/weather-history?tlds. */
+export async function readTlds(db: Supabase): Promise<TldCount[]> {
+  const rows = await db.get(`atmosphere_host_tlds?select=tld,hosts,listed,active,accounts&order=listed.desc,hosts.desc,tld.asc&limit=${TLDS_MAX}`);
+  if (!Array.isArray(rows)) throw new Error('the registry did not check out');
+  return rows.flatMap((r) => toTldCount(r) ?? []);
 }
