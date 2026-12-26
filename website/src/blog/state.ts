@@ -68,8 +68,8 @@ export function resetBlogStoresForTests(): void {
 }
 
 const RETURN_RE = /^\/blog(?:\/[A-Za-z0-9._~!$&'()*+,;=:@%-]+)*$/;
-/** /garden, someone's garden (/garden/dame.is, /garden/did:plc:…) and their flowers (…/flowers). */
-const GARDEN_RE = /^\/garden(?:\/[A-Za-z0-9._:%-]{1,253}(?:\/flowers)?)?\/?$/;
+/** /garden, someone's garden (/garden/dame.is, /garden/did:plc:…), their flowers (…/flowers) and one of them (…/flowers#<record key>). */
+const GARDEN_RE = /^\/garden(?:\/[A-Za-z0-9._:%-]{1,253}(?:\/flowers(?:#[A-Za-z0-9._:~-]{1,512})?)?)?\/?$/;
 /** /guides and a guide (/guides/bluesky-for-brands.html). */
 const GUIDES_RE = /^\/guides(?:\/[a-z0-9-]{1,100}(?:\.html)?)?\/?$/;
 
@@ -79,6 +79,12 @@ export function safeReturnTo(path: unknown): string | null {
   if (typeof path !== 'string' || path.length > 600) return null;
   if (!(RETURN_RE.test(path) || GARDEN_RE.test(path) || GUIDES_RE.test(path)) || path.split('/').some((segment) => segment === '.' || segment === '..')) return null;
   return path;
+}
+
+/** Where the reader is, to send them back to: with the flower the address names, on a page that has them. */
+export function returnToHere(win: Window): string | null {
+  const { pathname, hash } = win.location;
+  return safeReturnTo(`${pathname}${hash}`) ?? safeReturnTo(pathname);
 }
 
 function readJson(store: KeyValueStore, key: string): unknown {

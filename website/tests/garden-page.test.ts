@@ -575,6 +575,38 @@ describe('the garden page', () => {
     expect(document.activeElement).toBe($('[data-featured-title]'));
   });
 
+  it('an address that names a flower has that one up close, not the one that needs you most', async () => {
+    const seed = (rkey: string, plot: number) => flowerOf(ME, { rkey, plot, kind: 'seed', daysOld: 3.5 });
+    const people = { [ME]: { flowers: [seed('3kc', 33), seed('3kb', 25), seed('3ka', 18), pressedOf(ME, '3kold1', 'daisy')], garden: true } };
+    const upClose = () => [text('[data-featured-eyebrow]').split(' · ').pop(), document.querySelector<HTMLElement>('.garden-flower.is-featured')!.dataset.flower!.split('/').pop()];
+    await rig({ signedIn: true, path: '/garden/me.test/flowers', people }).run();
+    expect(upClose()).toEqual(['plot 34', '3kc']);
+    for (const [rkey, plot] of [['3kb', 'plot 26'], ['3ka', 'plot 19']] as const) {
+      await rig({ signedIn: true, path: `/garden/me.test/flowers#${rkey}`, people }).run();
+      expect(upClose()).toEqual([plot, rkey]);
+      expect(document.activeElement).toBe($('[data-featured-title]'));
+      expect(text('[data-head-status]')).toBe('');
+    }
+    // picking another from the list: the address follows
+    [...document.querySelectorAll<HTMLElement>('.garden-flower')].at(-1)!.querySelector<HTMLButtonElement>('.garden-flower__name')!.click();
+    expect(window.location.pathname + window.location.hash).toBe('/garden/me.test/flowers#3kold1');
+  });
+
+  it("going back to an address that names a flower brings that one up close", async () => {
+    const people = { [ME]: { flowers: [flowerOf(ME), flowerOf(ME, { rkey: '3ktwo', plot: 4 })], garden: true } };
+    await rig({ signedIn: true, path: '/garden/me.test', people }).run();
+    window.history.replaceState(null, '', '/garden/me.test/flowers#3ktwo');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(shown('[data-level="flowers"]')).toBe(true);
+    expect(text('[data-featured-eyebrow]')).toBe(COPY.featuredEyebrow('the autumn 2026 patch', 5));
+  });
+
+  it("an address that names a flower that isn't there says so", async () => {
+    await rig({ signedIn: true, path: '/garden/me.test/flowers#3kgone' }).run();
+    expect(text('[data-head-status]')).toBe(COPY.notHere);
+    expect(shown('[data-featured]')).toBe(true);
+  });
+
   it('on the day it blooms, it opens up close by itself, once', async () => {
     const bloomed = flowerOf(ME, { daysOld: 7.5, care: 1 });
     const people = { [ME]: { flowers: [bloomed], garden: true } };
@@ -717,8 +749,10 @@ describe('the garden page', () => {
   });
 
   it('signed out, tending asks to sign in and comes back to the same page', async () => {
-    const r = rig({ path: '/garden/cy.example/flowers' });
+    const r = rig({ path: '/garden/cy.example/flowers#3kold1' });
     await r.run();
+    // the pressed one the address names, then the one to water: that's the one to come back to
+    document.querySelector<HTMLButtonElement>('.garden-flower__name')!.click();
     $('[data-featured-tend] [data-tend="water"]').click();
     await flush();
     expect($<HTMLDialogElement>('dialog[data-blog-signin]').hasAttribute('open')).toBe(true);
@@ -728,8 +762,8 @@ describe('the garden page', () => {
     $('[data-blog-signin-go]').click();
     await flush();
     expect(r.went).toHaveLength(1);
-    expect(JSON.parse(sessionStorage.getItem(PENDING_KEY)!)).toMatchObject({ kind: 'tend', returnTo: '/garden/cy.example/flowers' });
-    await rig({ signedIn: true, path: '/garden/cy.example/flowers' }).run();
+    expect(JSON.parse(sessionStorage.getItem(PENDING_KEY)!)).toMatchObject({ kind: 'tend', returnTo: '/garden/cy.example/flowers#3kmine' });
+    await rig({ signedIn: true, path: '/garden/cy.example/flowers#3kmine' }).run();
     expect(sessionStorage.getItem(PENDING_KEY)).toBeNull();
   });
 

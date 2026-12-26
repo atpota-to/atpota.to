@@ -13,7 +13,8 @@
  *                            them most up close, all of them with quick tending, and their
  *                            numbers, connections and field guide (the "flowers" level): every
  *                            kind there is, the ones they've grown drawn in, the rest dark,
- *                            with where each comes from
+ *                            with where each comes from. …/flowers#<its record key> has that
+ *                            flower up close instead ("look after it" on a flower's card)
  *   /garden/dame.is/tending  the tending: who's looked after their flowers, and whose
  *                            flowers they've looked after, newest first (the "tending" level)
  *
@@ -36,7 +37,7 @@
 import { createAuth, type Auth, type Session } from '../blog/auth';
 import { RepoError } from '../blog/repo';
 import { el, isBusy, loadMe, mountSignIn, setBusy, type Me } from '../blog/signin';
-import { clearPending, localStoreFor, readPending, safeReturnTo, savePending, sessionStoreFor } from '../blog/state';
+import { clearPending, localStoreFor, readPending, returnToHere, safeReturnTo, savePending, sessionStoreFor } from '../blog/state';
 import type { KeyValueStore } from '../poe/storage';
 import { burst, cheer } from './burst';
 import { speciesOf } from '../../shared/garden-rules.js';
@@ -163,6 +164,7 @@ export const COPY = {
   bloomed: (kind: string, bloom: string) => `your ${kind} bloomed: ${bloom}.`,
   opening: `day ${GROW_DAYS}. it's opening…`,
   openingLede: "it's about to show what it grew into. come back in a few minutes.",
+  notHere: "that flower isn't showing here just now. if it's only just been planted, give it a minute and try again.",
   visit: 'visit its garden',
   care: (n: number) => `care so far: ${n} of ${GROW_DAYS}`,
   odds: { twoTone: 'two-tone', double: 'second ring', ladybug: 'ladybug' },
@@ -515,7 +517,7 @@ export async function initGardenPage(opts: GardenPageOptions = {}): Promise<void
 
   /* ---------- signing in, shared with the garden's own planting ---------- */
 
-  let leaving: () => void = () => savePending(store, { kind: 'tend', returnTo: safeReturnTo(win.location.pathname) ?? '/garden', at: now() });
+  let leaving: () => void = () => savePending(store, { kind: 'tend', returnTo: returnToHere(win) ?? '/garden', at: now() });
   const tendLeave = leaving;
   const signIn = auth
     ? mountSignIn({
@@ -574,7 +576,10 @@ export async function initGardenPage(opts: GardenPageOptions = {}): Promise<void
   });
   win.addEventListener('popstate', () => {
     const route = parseGardenPath(win.location.pathname);
-    if (route && person) showLevel(route.level);
+    if (!route || !person) return;
+    const linked = route.level === 'flowers' ? linkedFlower() : null;
+    if (linked && linked !== featured) putUpClose(linked);
+    showLevel(route.level);
   });
 
   /* ---------- the header ---------- */
@@ -1070,15 +1075,29 @@ export async function initGardenPage(opts: GardenPageOptions = {}): Promise<void
     else petals();
   }
 
-  function feature(f: GardenerFlower): void {
+  /** The flower the address names (…/flowers#<its record key>), if it's one of these. */
+  const linkedFlower = () => person?.flowers.find((f) => win.location.hash === `#${f.rkey}`) ?? null;
+
+  function putUpClose(f: GardenerFlower): void {
     featured = f;
     revealing = false;
     setText(fStatus, '');
     renderFeatured();
     renderList();
+  }
+
+  /** Brings the flower up close into view; a new bloom opens as it gets there. */
+  function goUpClose(): void {
     featuredCard?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
     fTitle?.focus();
     bloomIfNew(BLOOM_SCROLL_MS);
+  }
+
+  function feature(f: GardenerFlower): void {
+    putUpClose(f);
+    // The address follows, so loading it again (or signing in and coming back) keeps this one.
+    win.history.replaceState(win.history.state, '', `#${f.rkey}`);
+    goUpClose();
   }
 
   function groupOf(f: GardenerFlower): Exclude<Filter, 'all'> {
@@ -1429,7 +1448,7 @@ export async function initGardenPage(opts: GardenPageOptions = {}): Promise<void
   const pending = readPending(store, now());
   // Back from signing in to tend: nothing more to do here, unless it was a flower in the
   // garden below (TEND_KEY), which the garden waters itself once it loads.
-  if (pending?.kind === 'tend' && safeReturnTo(win.location.pathname) === pending.returnTo && !store.get(TEND_KEY)) clearPending(store);
+  if (pending?.kind === 'tend' && returnToHere(win) === pending.returnTo && !store.get(TEND_KEY)) clearPending(store);
 
   if (auth?.eager) {
     const result = await auth.start();
@@ -1472,14 +1491,21 @@ export async function initGardenPage(opts: GardenPageOptions = {}): Promise<void
   showLevel(route.level);
   wireForms();
 
-  featured = featuredFlower(person.flowers, { owner, now: now(), seen: (uri) => seenBloom(local, uri), tendedToday });
+  // The flower the address names, else the one that needs them most.
+  const linked = route.level === 'flowers' ? linkedFlower() : null;
+  featured = linked ?? featuredFlower(person.flowers, { owner, now: now(), seen: (uri) => seenBloom(local, uri), tendedToday });
   renderFeatured();
   renderList();
   renderNumbers();
   renderPeople();
   renderGuide();
   renderTending();
-  bloomIfNew();
+  if (linked) goUpClose();
+  else {
+    // Say so, rather than show another flower as if it were the one they tapped.
+    if (route.level === 'flowers' && win.location.hash.length > 1) setText(headStatus, COPY.notHere);
+    bloomIfNew();
+  }
   // How it grows: for anyone at the community garden, and on your own page until you plant.
   if (isCommunity() || (owner && !person.flowers.length)) fillHow();
   await Promise.all([showGarden(), loadLeaders()]);

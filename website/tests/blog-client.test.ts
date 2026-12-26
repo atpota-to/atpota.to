@@ -206,9 +206,10 @@ describe('state', () => {
     expect(safeReturnTo('/garden')).toBe('/garden');
     expect(safeReturnTo('/garden/dame.is')).toBe('/garden/dame.is');
     expect(safeReturnTo('/garden/did:plc:qntsxa2i4sb24noi45fx4np2/flowers')).toBe('/garden/did:plc:qntsxa2i4sb24noi45fx4np2/flowers');
+    expect(safeReturnTo('/garden/dame.is/flowers#3kmine')).toBe('/garden/dame.is/flowers#3kmine');
     expect(safeReturnTo('/guides')).toBe('/guides');
     expect(safeReturnTo('/guides/bluesky-for-brands.html')).toBe('/guides/bluesky-for-brands.html');
-    for (const bad of ['//evil.com', '/gardens', '/garden/a/b', '/garden/../blog', '/garden/x/flowers/y', '/garden?x=1', '/garden/a b', '/blog//evil.com', 'https://evil.com/blog', '/blog/../admin', '/blogx', '/guidesx', '/guides/a/b', '/guides/../blog', '/?x=1', '/blog/a?x=1', '/blog/a#b', 7]) {
+    for (const bad of ['//evil.com', '/gardens', '/garden/a/b', '/garden/../blog', '/garden/x/flowers/y', '/garden?x=1', '/garden/a b', '/blog//evil.com', 'https://evil.com/blog', '/blog/../admin', '/blogx', '/guidesx', '/guides/a/b', '/guides/../blog', '/?x=1', '/blog/a?x=1', '/blog/a#b', '/garden/x#b', '/garden/x/flowers#', '/garden/x/flowers#a/b', '/garden/x/flowers#a?b', 7]) {
       expect(safeReturnTo(bad), String(bad)).toBeNull();
     }
   });

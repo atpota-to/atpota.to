@@ -887,7 +887,8 @@ describe('the flower patch', () => {
     expect(document.querySelector<HTMLElement>('[data-garden-kinds]')!.hidden).toBe(true);
     expect(plantButton().hidden).toBe(true);
     const mine = document.querySelector<HTMLElement>('[data-garden-mine]')!;
-    expect([mine.hidden, mine.getAttribute('href')]).toEqual([false, '/garden/me.test/flowers']);
+    const planted = [...r.owned.keys()].find((uri) => !uri.endsWith('/3pressed'))!;
+    expect([mine.hidden, mine.getAttribute('href')]).toEqual([false, `/garden/me.test/flowers#${planted.split('/').pop()}`]);
     expect(document.querySelector<HTMLElement>('[data-garden-dig]')!.hidden).toBe(false);
     // an empty plot can't be picked
     plot(9).click();
@@ -1049,7 +1050,20 @@ describe('the flower patch', () => {
     expect(plantButton().hidden).toBe(false);
   });
 
-  it('tapping a flower opens its card; yours links to your garden', async () => {
+  it('many each: "look after it" on each of your flowers goes to that one', async () => {
+    rememberReader('me.test');
+    const mine = (rkey: string, plot: number) => ({ ...friendRose, did: ME, rkey, uri: `at://${ME}/${SPROUT_NSID}/${rkey}`, handle: 'me.test', kind: 'violet', plot });
+    await rig({ patch: { ...autumn, planting: 'many' }, flowers: [friendRose, mine('3kone', 7), mine('3ktwo', 8)] }).run();
+    const lookAfter = () => document.querySelector('[data-garden-card] a')!.getAttribute('href');
+    plot(7).click();
+    expect(lookAfter()).toBe('/garden/me.test/flowers#3kone');
+    plot(8).click();
+    expect(lookAfter()).toBe('/garden/me.test/flowers#3ktwo');
+    // the link under the garden is for all of them
+    expect(document.querySelector('[data-garden-mine]')!.getAttribute('href')).toBe('/garden/me.test/flowers');
+  });
+
+  it('tapping a flower opens its card; yours links to it on your page', async () => {
     rememberReader('me.test');
     const mine = { ...friendRose, did: ME, rkey: '3kmine', uri: `at://${ME}/${SPROUT_NSID}/3kmine`, handle: 'me.test', kind: 'violet', plot: 7 };
     await rig({ flowers: [friendRose, mine] }).run();
@@ -1070,9 +1084,9 @@ describe('the flower patch', () => {
     plot(7).click();
     expect(card().querySelector('#garden-card-title')!.textContent).toBe(COPY.yours('violet'));
     expect(card().querySelector('[data-garden-water]')).toBeNull();
-    expect(card().querySelector('a')!.getAttribute('href')).toBe('/garden/me.test/flowers');
+    expect(card().querySelector('a')!.getAttribute('href')).toBe('/garden/me.test/flowers#3kmine');
     expect(document.querySelector<HTMLElement>('[data-garden-mine]')!.hidden).toBe(false);
-    expect(document.querySelector('[data-garden-mine]')!.getAttribute('href')).toBe('/garden/me.test/flowers');
+    expect(document.querySelector('[data-garden-mine]')!.getAttribute('href')).toBe('/garden/me.test/flowers#3kmine');
 
     // an empty plot closes it, and so does the close button
     plot(3).click();
