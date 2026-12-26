@@ -33,7 +33,7 @@ the droplet, so say which ones a change needs:
 - **A new service:** apply its migration, make its data folder and write its `.env`
   before it merges (for the garden: `garden/supabase/garden_index.sql`, applied as
   migration `garden_index`, then `/root/atpotato-garden/.env` with the same `SUPABASE_URL` and
-  `SUPABASE_SERVICE_ROLE_KEY` as the weather station; see `garden/README.md`). Until
+  `SUPABASE_SECRET_KEY` (or legacy `SUPABASE_SERVICE_ROLE_KEY`) as the weather station; see `garden/README.md`). Until
   the `.env` exists, its deploy is skipped and the run stays green. The garden needs no
   nginx block: the website reads Supabase.
 - **A gates threshold:** edit `gates.json` on the droplet; it reloads on its own.

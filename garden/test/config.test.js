@@ -6,9 +6,14 @@ import { loadConfig } from '../src/config.js';
 const env = { SUPABASE_URL: 'https://zdzjtziydmwkxbzlkwxv.supabase.co/', SUPABASE_SERVICE_ROLE_KEY: 'service-key' };
 
 test('without the Supabase URL and service key it refuses to start, saying which', () => {
-  assert.throws(() => loadConfig({}), /SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY/);
-  assert.throws(() => loadConfig({ SUPABASE_URL: env.SUPABASE_URL }), /SUPABASE_SERVICE_ROLE_KEY/);
+  assert.throws(() => loadConfig({}), /SUPABASE_URL and SUPABASE_SECRET_KEY/);
+  assert.throws(() => loadConfig({ SUPABASE_URL: env.SUPABASE_URL }), /SUPABASE_SECRET_KEY/);
   assert.throws(() => loadConfig({ SUPABASE_SERVICE_ROLE_KEY: 'k', SUPABASE_URL: '  ' }), /SUPABASE_URL/);
+});
+
+test('a new secret key wins over the legacy service role key, which still works alone', () => {
+  assert.equal(loadConfig({ ...env, SUPABASE_SECRET_KEY: 'sb_secret_x' }).supabase.key, 'sb_secret_x');
+  assert.equal(loadConfig(env).supabase.key, 'service-key');
 });
 
 test('the defaults', () => {

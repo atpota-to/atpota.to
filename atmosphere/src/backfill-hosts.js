@@ -65,7 +65,7 @@ import { didKey } from './host-activity.js';
 import { fetchHosts, isBlueskyHost, isHostname, summarizeHosts, DEFAULT_RELAY } from './hosts.js';
 import { KeySet } from './keyset.js';
 import { auditLog, exportPage, isCustomHandle, sideOf } from './plc.js';
-import { supabaseRest } from './supabase.js';
+import { authHeaders, serviceKeyOf, supabaseRest } from './supabase.js';
 
 const DAY_MS = 86_400_000;
 /** At most this much in one run. */
@@ -755,7 +755,7 @@ async function readAudits({ fetchImpl, dids, cacheFile, concurrency, onLog, log 
 
 /** The first day the station wrote itself (not estimated), or null. */
 async function firstLiveDay({ url, key, fetchImpl }) {
-  const res = await fetchImpl(`${url.replace(/\/+$/, '')}/rest/v1/atmosphere_host_day?select=day&estimated=eq.false&order=day.asc&limit=1`, { headers: { apikey: key, authorization: `Bearer ${key}` } });
+  const res = await fetchImpl(`${url.replace(/\/+$/, '')}/rest/v1/atmosphere_host_day?select=day&estimated=eq.false&order=day.asc&limit=1`, { headers: authHeaders(key) });
   if (!res.ok) throw new Error(`could not read atmosphere_host_day: HTTP ${res.status}`);
   const rows = await res.json();
   return rows[0]?.day ?? null;
@@ -845,8 +845,8 @@ export async function backfill({ args, fetchImpl = (u, i) => fetch(u, i), db = n
 async function main(argv) {
   const args = parseArgs(argv);
   const url = process.env.SUPABASE_URL?.trim();
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (!args.dryRun && !(url && key)) throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set (or pass --dry-run)');
+  const key = serviceKeyOf();
+  if (!args.dryRun && !(url && key)) throw new Error('SUPABASE_URL and SUPABASE_SECRET_KEY (or the legacy SUPABASE_SERVICE_ROLE_KEY) must be set (or pass --dry-run)');
   const rest = args.dryRun ? null : supabaseRest({ url, key });
   const db = rest && {
     ...rest,

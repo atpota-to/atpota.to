@@ -31,9 +31,9 @@ function url(env, name, fallback, protocols) {
 
 export function loadConfig(env = process.env) {
   const supabaseUrl = opt(env, 'SUPABASE_URL', '');
-  const supabaseKey = opt(env, 'SUPABASE_SERVICE_ROLE_KEY', '');
+  const supabaseKey = opt(env, 'SUPABASE_SECRET_KEY', '') || opt(env, 'SUPABASE_SERVICE_ROLE_KEY', '');
   if (!supabaseUrl || !supabaseKey) {
-    throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must both be set (the same values as /root/atpotato-weather/.env)');
+    throw new Error('SUPABASE_URL and SUPABASE_SECRET_KEY (or the legacy SUPABASE_SERVICE_ROLE_KEY) must both be set (the same values as /root/atpotato-weather/.env)');
   }
   const jetstreamHosts = opt(env, 'JETSTREAM_HOSTS', DEFAULT_JETSTREAM_HOSTS.join(','))
     .split(',')

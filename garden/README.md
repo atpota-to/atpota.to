@@ -138,7 +138,7 @@ first reconcile has finished and the shadow logs are quiet.
 
 | Var | What |
 |---|---|
-| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | required: the atpota.to project, service role (same as the weather station's) |
+| `SUPABASE_URL`, `SUPABASE_SECRET_KEY` | required: the atpota.to project and a secret key, `sb_secret_...` (same as the weather station's). The legacy `SUPABASE_SERVICE_ROLE_KEY` is read if `SUPABASE_SECRET_KEY` isn't set |
 | `JETSTREAM_HOSTS` | comma-separated v2 hosts; `wss://jetstream2.us-east.bsky.network,wss://jetstream1.us-east.bsky.network` |
 | `RELAY_URL` | for `listReposByCollection`; `https://relay1.us-east.bsky.network` |
 | `PLC_URL` | `https://plc.directory` |

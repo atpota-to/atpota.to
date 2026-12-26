@@ -53,7 +53,7 @@ if (config.supabase) {
     },
   });
 } else {
-  log.warn('minute writer off: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are not both set');
+  log.warn('minute writer off: SUPABASE_URL and a service key (SUPABASE_SECRET_KEY, or the legacy SUPABASE_SERVICE_ROLE_KEY) are not both set');
 }
 
 // the PDS hosts on the network, from the relay's list of them (hosts.js), kept in Supabase for the trends
