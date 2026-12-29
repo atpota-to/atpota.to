@@ -1,0 +1,15 @@
+{
+  "name": "atpotato-voice-lab",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Experiments on how to give Poe a voice of its own: measures that need no list of cliches, a runner that writes the same tasks under different conditions, and a blind page for reading the results.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "lab": "node src/cli.js"
+  },
+  "dependencies": {}
+}

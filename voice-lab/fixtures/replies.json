@@ -1,0 +1,285 @@
+[
+  {
+    "id": "reply-01-pds",
+    "kind": "reply",
+    "ask": "what even is a pds",
+    "facts": [
+      "PDS stands for personal data server",
+      "it is the server that stores an account's records and signs the account in",
+      "most accounts are on servers Bluesky runs",
+      "an account can move to another PDS and keep its followers"
+    ]
+  },
+  {
+    "id": "reply-02-tangled",
+    "kind": "reply",
+    "ask": "how many people actually use tangled?",
+    "facts": [
+      "tangled.org accounts that wrote a record, last 24 hours: 730",
+      "tangled.org accounts that wrote a record, last 7 days: 2,104",
+      "tangled.org record types seen: repos, issues, pull requests, stars"
+    ]
+  },
+  {
+    "id": "reply-03-sleep",
+    "kind": "reply",
+    "ask": "poe do you ever sleep",
+    "facts": []
+  },
+  {
+    "id": "reply-04-move",
+    "kind": "reply",
+    "ask": "can i move my account without losing my followers?",
+    "facts": [
+      "follows point at an account's DID, and the DID does not change when the account moves",
+      "posts and other records are copied to the new server",
+      "a handle that is the person's own domain keeps working after the move"
+    ]
+  },
+  {
+    "id": "reply-05-weird",
+    "kind": "reply",
+    "ask": "what's the weirdest record type you've seen this week",
+    "facts": [
+      "record type: example.steep.brew, from an app at steep.example",
+      "records of that type: 14, from 3 accounts",
+      "fields: tea, minutes, notes",
+      "one record's notes field reads: forgot about it",
+      "that record's minutes field: 40"
+    ]
+  },
+  {
+    "id": "reply-06-handles",
+    "kind": "reply",
+    "ask": "why do some handles end in .bsky.social and others are like a website",
+    "facts": [
+      "a handle is a domain name",
+      "names under bsky.social are given out by Bluesky",
+      "anyone who owns a domain can use it as a handle by adding one DNS record or one small file",
+      "the handle points at the account's DID"
+    ]
+  },
+  {
+    "id": "reply-07-thanks",
+    "kind": "reply",
+    "ask": "thank you for the weather reports, i read them every morning",
+    "facts": []
+  },
+  {
+    "id": "reply-08-wrong",
+    "kind": "reply",
+    "ask": "your numbers are wrong. there's no way 40k people signed up yesterday",
+    "facts": [
+      "accounts created yesterday (utc) on Bluesky's hosts: 41,513",
+      "the count is of accounts created, and includes accounts that have not posted",
+      "average per day over the last 7 days: 38,900"
+    ]
+  },
+  {
+    "id": "reply-09-leaflet",
+    "kind": "reply",
+    "ask": "what do you think of leaflet?",
+    "facts": [
+      "leaflet.pub accounts that published, last 24 hours: 412",
+      "a leaflet.pub document is stored as a record in the writer's own repo",
+      "newest publication seen: a weekly newsletter about fountain pens"
+    ]
+  },
+  {
+    "id": "reply-10-delete",
+    "kind": "reply",
+    "ask": "does deleting a post actually delete it",
+    "facts": [
+      "deleting removes the record from the account's repo",
+      "apps that already copied the post are told it was deleted, and well-behaved ones drop it",
+      "a copy someone saved before the delete is out of the account's reach"
+    ]
+  },
+  {
+    "id": "reply-11-myapp",
+    "kind": "reply",
+    "ask": "hey poe, look at this app i made: ferment.example",
+    "facts": [
+      "ferment.example record type: example.ferment.jar",
+      "records so far: 31, from 6 accounts",
+      "fields: what, startedAt, burpEvery, notes",
+      "most common value of what: sauerkraut, 12 records"
+    ]
+  },
+  {
+    "id": "reply-12-bot",
+    "kind": "reply",
+    "ask": "are you a bot",
+    "facts": []
+  },
+  {
+    "id": "reply-13-grown",
+    "kind": "reply",
+    "ask": "which app has grown the most this month?",
+    "facts": [
+      "measure: weekly active accounts, now against 30 days ago, among apps with at least 500",
+      "largest rise: popfeed.social, 1,150 to 3,480",
+      "second: tangled.org, 1,600 to 2,104"
+    ]
+  },
+  {
+    "id": "reply-14-lexicon",
+    "kind": "reply",
+    "ask": "i don't get what 'lexicon' means, everyone keeps saying it",
+    "facts": [
+      "a lexicon is a schema: it names a type of record and lists its fields",
+      "apps publish their lexicons so other apps can read their records",
+      "the lexicon for a Bluesky post is app.bsky.feed.post"
+    ]
+  },
+  {
+    "id": "reply-15-feeds",
+    "kind": "reply",
+    "ask": "how many custom feeds are there?",
+    "facts": [
+      "feed generator records found across the network: about 61,000",
+      "of those, created in the last 7 days: 420"
+    ]
+  },
+  {
+    "id": "reply-16-emoji",
+    "kind": "reply",
+    "ask": "potato emoji or it didn't happen",
+    "facts": []
+  },
+  {
+    "id": "reply-17-company",
+    "kind": "reply",
+    "ask": "what happens to my stuff if bluesky the company goes away",
+    "facts": [
+      "an account's records live in its repo on its PDS",
+      "a repo can be exported at any time as one file",
+      "an account on a Bluesky-run server would need that export, or to have moved, to carry on elsewhere",
+      "other apps that read the same records keep working from their own copies"
+    ]
+  },
+  {
+    "id": "reply-18-recipes",
+    "kind": "reply",
+    "ask": "is anyone using atproto for recipes",
+    "facts": [
+      "ladle.example accounts that wrote a record, last 7 days: 96",
+      "ladle.example record types: recipes, collections",
+      "most recent recipe title: mustard potatoes"
+    ]
+  },
+  {
+    "id": "reply-19-invalid",
+    "kind": "reply",
+    "ask": "why is my handle showing as 'invalid handle'",
+    "facts": [
+      "their handle: fern.example",
+      "their DID document lists fern.example as the handle",
+      "the DNS record _atproto.fern.example: not found",
+      "the file at fern.example/.well-known/atproto-did: 404"
+    ]
+  },
+  {
+    "id": "reply-20-morning",
+    "kind": "reply",
+    "ask": "good morning poe",
+    "facts": []
+  },
+  {
+    "id": "reply-21-smallest",
+    "kind": "reply",
+    "ask": "what's the smallest pds you've seen",
+    "facts": [
+      "hosts seen: 5,870",
+      "hosts with exactly one account: 2,310"
+    ]
+  },
+  {
+    "id": "reply-22-likes",
+    "kind": "reply",
+    "ask": "can you see my likes?",
+    "facts": [
+      "likes are public records in the account's repo, in the collection app.bsky.feed.like",
+      "like records in this person's repo: 12,480"
+    ]
+  },
+  {
+    "id": "reply-23-blog",
+    "kind": "reply",
+    "ask": "do people really blog on this thing",
+    "facts": [
+      "accounts that published a long document, last 7 days: 1,930",
+      "of those on leaflet.pub: 1,210",
+      "of those on other apps: 720"
+    ]
+  },
+  {
+    "id": "reply-24-did",
+    "kind": "reply",
+    "ask": "explain DIDs like i'm five",
+    "facts": [
+      "a DID is an account's permanent ID",
+      "a handle can change; the DID stays the same",
+      "most DIDs start with did:plc:",
+      "follows and likes point at DIDs, not handles"
+    ]
+  },
+  {
+    "id": "reply-25-hour",
+    "kind": "reply",
+    "ask": "what was the busiest hour today",
+    "facts": [
+      "busiest hour so far today (utc): 15:00, with 1.9 million records written",
+      "quietest hour so far today (utc): 08:00, with 740,000 records written"
+    ]
+  },
+  {
+    "id": "reply-26-same",
+    "kind": "reply",
+    "ask": "ugh every atproto app looks the same",
+    "facts": [
+      "apps with at least 100 weekly accounts: 84",
+      "of those, apps that are not for short text posts: 51",
+      "what those 51 are for includes: code, film lists, photos, events, recipes, long writing"
+    ]
+  },
+  {
+    "id": "reply-27-oldest",
+    "kind": "reply",
+    "ask": "how old is the oldest post on the network?",
+    "facts": [
+      "you could not answer this: no tool you have sorts every post on the network by date"
+    ]
+  },
+  {
+    "id": "reply-28-bored",
+    "kind": "reply",
+    "ask": "what should i try first if i'm bored of bluesky",
+    "facts": [
+      "apps that are not Bluesky clients with the most new accounts this week: popfeed.social, tangled.org, flashes.blue",
+      "popfeed.social: lists and reviews of films, shows and books",
+      "tangled.org: code hosting",
+      "flashes.blue: photos"
+    ]
+  },
+  {
+    "id": "reply-29-quiet",
+    "kind": "reply",
+    "ask": "feels quiet on here today or is it just me",
+    "facts": [
+      "accounts that wrote a record, last 24 hours: 2.31 million",
+      "the same count for the 24 hours before: 2.58 million",
+      "change: down 10%"
+    ]
+  },
+  {
+    "id": "reply-30-backup",
+    "kind": "reply",
+    "ask": "how do i back up my account? asking before i do something stupid",
+    "facts": [
+      "an account's whole repo can be downloaded as one file from its PDS",
+      "the download holds records such as posts, likes and follows",
+      "images and video are stored separately and are not in that file"
+    ]
+  }
+]

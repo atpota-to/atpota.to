@@ -41,6 +41,19 @@ jobs:
         working-directory: ${{ matrix.service }}
         run: npm test
 
+  # The voice experiments: no dependencies. Their model calls are made by hand, not here.
+  voice-lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test voice-lab
+        working-directory: voice-lab
+        run: npm test
+
   # Poe, the eve agent. eve needs Node 24.
   bot:
     runs-on: ubuntu-latest

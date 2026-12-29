@@ -1,0 +1,8 @@
+# Other people's posts, fetched to be measured against. Never committed.
+data/
+
+# Made from a run by `report` and `rate`; make them again rather than commit them.
+runs/*/report.md
+runs/*/report.json
+runs/*/rate-*.html
+runs/*/pairs-*.json

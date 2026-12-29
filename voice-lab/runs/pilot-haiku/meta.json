@@ -1,0 +1,26 @@
+{
+  "name": "pilot-haiku",
+  "model": "anthropic/claude-haiku-5.5",
+  "temperature": null,
+  "reasoning": "high",
+  "samples": 1,
+  "history": 8,
+  "conditions": [
+    "production",
+    "generic",
+    "traits",
+    "current",
+    "no-bans",
+    "no-examples",
+    "voice:cellar",
+    "voice:fieldnotes",
+    "voice:bubbly",
+    "pool:poe.atpota.to",
+    "revise:current",
+    "pick:current",
+    "pick:voice:cellar"
+  ],
+  "tasksFile": "fixtures/posts.json",
+  "tasks": 47,
+  "startedAt": "2026-12-29T18:15:28.958Z"
+}

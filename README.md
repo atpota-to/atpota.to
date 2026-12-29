@@ -362,6 +362,11 @@ before and after it:
 `node mentions/src/tools/measure-voice.js --repo poe.atpota.to --since <date>`
 ([`bot/README.md`](bot/README.md#measure-the-habits)).
 
+To try a change before making it, [`voice-lab/`](voice-lab/README.md) writes the
+same tasks under different prompts and compares the batches: how alike the posts
+are to each other, which words keep coming back, whether the facts were kept, and
+which a person prefers reading blind. It runs nothing in production.
+
 ### running it
 
 The bot needs Node 24.
